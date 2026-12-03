@@ -1,0 +1,136 @@
+# Daily AI Briefing – zentrale Konfiguration.
+# Änderungen wirken beim nächsten Lauf (täglich per Cron oder manuell: Actions → Run workflow).
+
+site:
+  title: "KI-Briefing"
+  short_name: "KI-Briefing"        # Name unter dem Homescreen-Icon (kurz halten)
+  description: "Kuratierte KI-News des Tages"
+  timezone: "Europe/Berlin"        # für angezeigte Uhrzeiten; der Cron im Workflow läuft in UTC
+
+# Sprache der Zusammenfassungen und der Oberfläche: de | en
+# Bei "en" auch die Kategorien unten übersetzen.
+language: "de"
+
+# Zielgruppe – fließt in die Relevanzbewertung ein.
+audience: "Ingenieurinnen und Ingenieure aus Software- und Systementwicklung (auch Automotive), die KI im Arbeitsalltag nutzen"
+
+models:
+  primary: "gemini-3.8-flash"
+  fallback: "gemini-3.5-flash-lite"
+  thinking_level: null             # null = Modell-Standard; sonst minimal | low | medium | high
+  request_timeout_seconds: 300
+  max_attempts: 3                  # Versuche pro Modell bei 429/5xx/Timeout/ungültiger Antwort
+  retry_backoff_seconds: [20, 60]  # Wartezeit vor Versuch 2 bzw. 3
+
+filter:
+  min_score: 7                     # nur relevance_score >= min_score erscheint auf der Seite
+  lookback_hours: 24
+  overlap_hours: 2                 # Puffer für verspätete Cron-Starts; Dubletten verhindert seen.json
+  max_items_per_feed: 20           # neueste N neue Artikel je Feed
+  max_articles_per_request: 80     # bis hierhin genau 1 Gemini-Request, darüber 2
+  max_candidates: 160              # harte Obergrenze (höchstens 2 × max_articles_per_request)
+  snippet_chars: 600               # gekürzter, HTML-freier Anreißer je Artikel im Prompt
+  min_coverage: 0.9                # Anteil bewerteter Artikel, sonst gilt der Versuch als fehlgeschlagen
+  max_items_on_page: 40
+  seen_retention_days: 14
+
+fetch:
+  timeout_seconds: 20
+  max_workers: 8
+  # Ehrliche Bot-Kennung; falls ein Feed Bots blockt, hier einen Browser-User-Agent eintragen.
+  user_agent: "Mozilla/5.0 (compatible; DailyAIBriefing/1.0; +https://github.com/Davis88-git/daily-ai-briefing)"
+
+# Schwerpunkte – erhöhen die Relevanz.
+interests:
+  - "Neue KI-Modelle und wichtige Releases (LLMs, multimodal, Reasoning)"
+  - "KI-Agenten, Coding-Assistenten und Developer-Tools (z. B. GitHub Copilot, MCP)"
+  - "Forschung, Benchmarks und echte technische Durchbrüche"
+  - "KI in Unternehmen: konkrete Anwendungsfälle, Produktivität, Erfahrungsberichte"
+  - "Regulierung, Recht und KI-Sicherheit (z. B. EU AI Act)"
+  - "Hardware und Infrastruktur für KI (Chips, Rechenzentren)"
+  - "Open-Source- und lokal betreibbare Modelle"
+  - "KI in Automotive, autonomes Fahren und Robotik"
+
+# Ausschlusskriterien – Treffer erhalten höchstens Score 3.
+exclusions:
+  - "Reine Börsen-, Kurs- und Finanzierungsmeldungen ohne technische Substanz"
+  - "Gerüchte, Spekulation und Clickbait"
+  - "Werbung, Sponsored Content, Deals und Rabattaktionen"
+  - "Krypto und Web3"
+  - "Promi-, Lifestyle- und Gadget-Themen"
+  - "Allgemeine Tech-News ohne klaren KI-Bezug"
+
+# Kategorien in Anzeigereihenfolge; Gemini wählt je Artikel genau eine.
+# Die letzte Kategorie ist die Auffangkategorie.
+categories:
+  - "Modelle & Releases"
+  - "Agenten & Developer-Tools"
+  - "Forschung"
+  - "Praxis & Unternehmen"
+  - "Regulierung & Sicherheit"
+  - "Hardware & Infrastruktur"
+  - "Open Source"
+  - "Automotive & Robotik"
+  - "Sonstiges"
+
+# RSS/Atom-Feeds. Optional je Feed: name (sonst Feed-Titel), enabled (Standard true), max_items.
+# Alle URLs geprüft am 03.12.2026. Nicht aufgenommen: Anthropic & Golem KI (kein Feed, 404),
+# VentureBeat (429), arXiv cs.AI (400+ Einträge/Tag), heise Gesamtfeed (zu breit).
+feeds:
+  - name: "OpenAI"
+    url: "https://openai.com/news/rss.xml"
+  - name: "Google DeepMind"
+    url: "https://deepmind.google/blog/rss.xml"
+  - name: "Google Research"
+    url: "https://research.google/blog/rss/"
+  - name: "Google AI"
+    url: "https://blog.google/innovation-and-ai/technology/ai/rss/"
+  - name: "Hugging Face"
+    url: "https://huggingface.co/blog/feed.xml"
+  - name: "Microsoft Research"
+    url: "https://www.microsoft.com/en-us/research/feed/"
+  - name: "NVIDIA Blog"
+    url: "https://blogs.nvidia.com/feed/"
+  - name: "MIT Technology Review"
+    url: "https://www.technologyreview.com/topic/artificial-intelligence/feed"
+  - name: "The Verge"
+    url: "https://www.theverge.com/rss/ai-artificial-intelligence/index.xml"
+  - name: "TechCrunch"
+    url: "https://techcrunch.com/category/artificial-intelligence/feed/"
+  - name: "Ars Technica"
+    url: "https://arstechnica.com/ai/feed/"
+  - name: "Simon Willison"
+    url: "https://simonwillison.net/atom/everything/"
+  - name: "The Decoder"
+    url: "https://the-decoder.de/feed/"
+  - name: "heise online"
+    url: "https://www.heise.de/thema/Kuenstliche-Intelligenz.xml"
+
+  # Optional – bei Bedarf auf enabled: true setzen.
+  - name: "IEEE Spectrum"
+    url: "https://spectrum.ieee.org/feeds/topic/artificial-intelligence.rss"
+    enabled: false
+  - name: "t3n"
+    url: "https://t3n.de/tag/kuenstliche-intelligenz/rss.xml"
+    enabled: false
+  - name: "Latent Space"
+    url: "https://latent.space/feed"
+    enabled: false
+  - name: "Import AI"
+    url: "https://importai.substack.com/feed"
+    enabled: false
+  - name: "GitHub Blog"
+    url: "https://github.blog/feed/"
+    enabled: false
+  - name: "AWS Machine Learning"
+    url: "https://aws.amazon.com/blogs/machine-learning/feed/"
+    enabled: false
+  - name: "TechCrunch Transportation"
+    url: "https://techcrunch.com/category/transportation/feed/"
+    enabled: false
+  - name: "IEEE Spectrum Transportation"
+    url: "https://spectrum.ieee.org/feeds/topic/transportation.rss"
+    enabled: false
+  - name: "The Decoder (EN)"
+    url: "https://the-decoder.com/feed/"
+    enabled: false

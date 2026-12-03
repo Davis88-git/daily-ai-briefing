@@ -1,0 +1,74 @@
+{% set css %}{% include "style.css" %}{% endset %}
+{% set js %}{% include "update-check.js" %}{% endset %}
+<!doctype html>
+<html lang="{{ lang }}">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src {{ css|csp_hash }}; script-src {{ js|csp_hash }}; connect-src 'self'; img-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'none'">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#f5f6fa" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#0e1015" media="(prefers-color-scheme: dark)">
+<meta name="description" content="{{ site.description }}">
+<meta name="robots" content="noindex, nofollow">
+<meta name="referrer" content="no-referrer">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="{{ site.short_name }}">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="briefing-version" content="{{ version }}">
+<title>{{ site.title }} · {{ date_long }}</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="icon" href="icon-192.png" sizes="192x192" type="image/png">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<style>{{ css }}</style>
+</head>
+<body>
+<header class="masthead wrap">
+  <p class="kicker">{{ date_long }}</p>
+  <h1>{{ site.title }}</h1>
+  <p class="meta">{{ stamp }} · {{ items_line }}</p>
+</header>
+{% if dry_run %}
+<div class="wrap"><p class="notice">{{ ui.dry_run }}</p></div>
+{% endif %}
+{% if groups %}
+<nav class="chips" aria-label="{{ ui.categories }}">
+  <div class="wrap chip-row">
+{% for group in groups %}
+    <a class="chip" href="#{{ group.anchor }}">{{ group.name }} <span>{{ group.entries|length }}</span></a>
+{% endfor %}
+  </div>
+</nav>
+{% endif %}
+<main class="wrap">
+{% for group in groups %}
+  <section class="category" id="{{ group.anchor }}">
+    <h2>{{ group.name }}</h2>
+{% for item in group.entries %}
+    <article class="card">
+      <h3><a href="{{ item.url }}" rel="noreferrer">{{ item.title }}</a></h3>
+      <p class="byline">{{ item.source }} · <time datetime="{{ item.iso }}">{{ item.when }}</time>{% if item.top %} · <span class="badge">★ {{ ui.top }}</span>{% endif %}</p>
+{% if item.summary %}
+      <p class="summary">{{ item.summary }}</p>
+{% endif %}
+    </article>
+{% endfor %}
+  </section>
+{% else %}
+  <p class="empty">{{ empty_text }}</p>
+{% endfor %}
+</main>
+<footer class="footer wrap">
+{% if ai_note %}
+  <p>{{ ai_note }}</p>
+{% endif %}
+  <p>{{ stats }}</p>
+{% if failed %}
+  <p>{{ ui.failed }}: {{ failed|join(", ") }}</p>
+{% endif %}
+</footer>
+<script>{{ js }}</script>
+</body>
+</html>

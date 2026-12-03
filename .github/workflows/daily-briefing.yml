@@ -1,0 +1,81 @@
+name: Daily AI Briefing
+
+on:
+  schedule:
+    - cron: "23 4 * * *"   # UTC: 05:23 MEZ / 06:23 MESZ; GitHub startet Cron-Läufe oft verzögert
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: daily-briefing
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: write   # Commit von data/seen.json
+      pages: read       # configure-pages prüft die Pages-Einrichtung
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      # Bricht früh ab, falls Pages nicht auf "GitHub Actions" steht – vor API-Aufruf und Commit.
+      - name: Check GitHub Pages setup
+        uses: actions/configure-pages@v6
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.14"
+          cache: pip
+          cache-dependency-path: requirements.txt
+
+      - name: Install dependencies
+        run: python -m pip install --disable-pip-version-check -r requirements.txt
+
+      # Exit != 0 (alle Feeds tot, Gemini gescheitert, ...) stoppt hier: kein Commit, kein Deploy,
+      # die Seite vom Vortag bleibt online.
+      - name: Generate briefing
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        run: python -m briefing
+
+      - name: Commit seen.json
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add data/seen.json
+          if git diff --cached --quiet; then
+            echo "seen.json unverändert"
+            exit 0
+          fi
+          git commit -m "chore: update seen.json [skip ci]"
+          for _ in 1 2 3; do
+            git push origin "HEAD:${GITHUB_REF_NAME}" && exit 0
+            git pull --rebase origin "${GITHUB_REF_NAME}"
+          done
+          exit 1
+
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v5
+        with:
+          path: dist
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v5
