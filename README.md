@@ -9,7 +9,7 @@ GitHub Pages liefert aus. Kein Login, kein Server, kein Build-Tooling.
 ## So funktioniert's
 
 ```text
-Cron 04:23 UTC ─► Feeds abrufen (parallel, Timeout, letzte 24 h + 2 h Puffer, max. 20 je Feed)
+Cron 04:17 UTC ─► Feeds abrufen (parallel, Timeout, letzte 24 h + 2 h Puffer, max. 20 je Feed)
                ─► nur neue Artikel (data/seen.json, Einträge > 14 Tage werden bereinigt)
                ─► Gemini: 1 Batch-Request (ab 81 Kandidaten 2) → je ID: relevance_score, category, summary
                ─► Merge per ID: Titel, URL, Quelle, Zeitpunkt 1:1 aus dem Feed – nie vom LLM
@@ -83,7 +83,7 @@ Alles Fachliche steht in `config.yaml` und wird beim Laden validiert (Tippfehler
 
 ## Betrieb
 
-- **Zeitplan:** `23 4 * * *` ist **UTC** → 05:23 MEZ bzw. 06:23 MESZ. GitHub startet Cron-Läufe oft einige
+- **Zeitplan:** `17 4 * * *` ist **UTC** → 05:17 MEZ bzw. 06:17 MESZ. GitHub startet Cron-Läufe oft einige
   Minuten (selten länger) verspätet; der 2-h-Puffer im Zeitfenster fängt das ab.
 - **Inaktivität:** In öffentlichen Repos deaktiviert GitHub Zeitpläne nach 60 Tagen ohne Repo-Aktivität.
   Der tägliche `seen.json`-Commit hält das Repo normalerweise aktiv; falls doch deaktiviert:
@@ -106,6 +106,9 @@ Alles Fachliche steht in `config.yaml` und wird beim Laden validiert (Tippfehler
 - `Get Pages site failed` – Pages-Quelle steht nicht auf **GitHub Actions** (Einrichtung Schritt 4).
 - Push des `seen.json`-Commits abgelehnt – Workflow-Rechte auf **Read and write** setzen (Schritt 5).
 - Feed dauerhaft „nicht erreichbar“ – URL prüfen oder `enabled: false`; der Rest läuft weiter.
+- Geplanter Lauf bleibt aus, „Run workflow“ funktioniert aber – Cron-Zeile im Workflow minimal ändern
+  (z. B. die Minute) und auf `main` committen; GitHub registriert den Zeitplan dann neu. Hilft das nicht,
+  liegt es an GitHub (Support-Ticket mit Repo-URL und erwarteter UTC-Zeit).
 
 ## Auf dem Smartphone
 

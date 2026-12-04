@@ -2,7 +2,8 @@ name: Daily AI Briefing
 
 on:
   schedule:
-    - cron: "23 4 * * *"   # UTC: 05:23 MEZ / 06:23 MESZ; GitHub startet Cron-Läufe oft verzögert
+    - cron: "17 4 * * *"   # UTC: 05:17 MEZ / 06:17 MESZ; GitHub startet Cron-Läufe oft verzögert
+    - cron: "49 7 4 12 *"  # TEMP: einmaliger Test des Zeitplans am 04.12. (07:49 UTC), wird wieder entfernt
   workflow_dispatch:
 
 permissions:
