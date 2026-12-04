@@ -9,7 +9,9 @@ GitHub Pages liefert aus. Kein Login, kein Server, kein Build-Tooling.
 ## So funktioniert's
 
 ```text
-Cron 04:17 UTC ─► Feeds abrufen (parallel, Timeout, letzte 24 h + 2 h Puffer, max. 20 je Feed)
+Auslöser: Cron 04:17 UTC (GitHub) und/oder externer Cron (cron-job.org, empfohlen) oder „Run workflow“
+               ─► Wächter: automatische Läufe enden hier, wenn das Briefing von heute schon online ist
+               ─► Feeds abrufen (parallel, Timeout, letzte 24 h + 2 h Puffer, max. 20 je Feed)
                ─► nur neue Artikel (data/seen.json, Einträge > 14 Tage werden bereinigt)
                ─► Gemini: 1 Batch-Request (ab 81 Kandidaten 2) → je ID: relevance_score, category, summary
                ─► Merge per ID: Titel, URL, Quelle, Zeitpunkt 1:1 aus dem Feed – nie vom LLM
@@ -20,7 +22,7 @@ Cron 04:17 UTC ─► Feeds abrufen (parallel, Timeout, letzte 24 h + 2 h Puffer
 | Pfad | Zweck |
 |---|---|
 | `config.yaml` | Feeds, Interessen, Ausschlüsse, Kategorien, Mindest-Score, Sprache, Modelle, Limits |
-| `briefing/` | Python-Paket (`python -m briefing`): `feeds.py` (ETL), `seen.py` (Dedupe), `llm.py` (Gemini), `render.py` (HTML) |
+| `briefing/` | Python-Paket (`python -m briefing`): `feeds.py` (ETL), `seen.py` (Dedupe), `llm.py` (Gemini), `render.py` (HTML), `guard.py` (Wächter gegen Doppelläufe) |
 | `templates/` | Jinja2-Template, CSS und Update-Check-Script (werden inline eingebettet, CSP per Hash) |
 | `static/` | App-Icons (SVG + PNG), erzeugt mit `tools/make_icons.py` |
 | `data/seen.json` | Bereits verarbeitete Artikel; wird nach jedem erfolgreichen Lauf committet |
@@ -50,6 +52,8 @@ Cron 04:17 UTC ─► Feeds abrufen (parallel, Timeout, letzte 24 h + 2 h Puffer
 
 7. **Erster Lauf:** Actions → **Daily AI Briefing** → **Run workflow** → `main`. Nach ca. 1–2 Minuten zeigt
    der Job `deploy` die URL der Seite.
+8. **Zuverlässiger Zeitplan:** externen Auslöser einrichten (siehe [Externer Zeitplan](#externer-zeitplan-cron-joborg)).
+   GitHubs eigener Cron ist unzuverlässig und startet bei manchen Konten gar nicht.
 
 ## Lokal entwickeln
 
@@ -83,8 +87,10 @@ Alles Fachliche steht in `config.yaml` und wird beim Laden validiert (Tippfehler
 
 ## Betrieb
 
-- **Zeitplan:** `17 4 * * *` ist **UTC** → 05:17 MEZ bzw. 06:17 MESZ. GitHub startet Cron-Läufe oft einige
-  Minuten (selten länger) verspätet; der 2-h-Puffer im Zeitfenster fängt das ab.
+- **Zeitplan:** GitHub-Cron `17 4 * * *` (**UTC** → 05:17 MEZ bzw. 06:17 MESZ) plus – empfohlen – der externe
+  Auslöser (siehe unten). Pro Tag entsteht genau ein Briefing; der 2-h-Puffer im Zeitfenster fängt Verspätungen ab.
+- **Manuelle Läufe** („Run workflow“, Haken *force* gesetzt) laufen immer und ersetzen das aktuelle Briefing
+  durch die seit dem letzten Lauf neuen Artikel.
 - **Inaktivität:** In öffentlichen Repos deaktiviert GitHub Zeitpläne nach 60 Tagen ohne Repo-Aktivität.
   Der tägliche `seen.json`-Commit hält das Repo normalerweise aktiv; falls doch deaktiviert:
   Actions → Workflow → **Enable workflow**.
@@ -106,9 +112,33 @@ Alles Fachliche steht in `config.yaml` und wird beim Laden validiert (Tippfehler
 - `Get Pages site failed` – Pages-Quelle steht nicht auf **GitHub Actions** (Einrichtung Schritt 4).
 - Push des `seen.json`-Commits abgelehnt – Workflow-Rechte auf **Read and write** setzen (Schritt 5).
 - Feed dauerhaft „nicht erreichbar“ – URL prüfen oder `enabled: false`; der Rest läuft weiter.
-- Geplanter Lauf bleibt aus, „Run workflow“ funktioniert aber – Cron-Zeile im Workflow minimal ändern
-  (z. B. die Minute) und auf `main` committen; GitHub registriert den Zeitplan dann neu. Hilft das nicht,
-  liegt es an GitHub (Support-Ticket mit Repo-URL und erwarteter UTC-Zeit).
+- Morgens kein neues Briefing – unter Actions prüfen, ob überhaupt ein Lauf gestartet wurde. Wenn nicht:
+  externen Auslöser einrichten bzw. dessen Ausführungsverlauf prüfen (`401` = Token abgelaufen → neu erzeugen
+  und eintragen). GitHubs eigenen Cron registriert eine geänderte Cron-Zeile neu; hilft das nicht, liegt es an
+  GitHub (Support-Ticket mit Repo-URL und erwarteter UTC-Zeit).
+
+## Externer Zeitplan (cron-job.org)
+
+GitHubs `schedule` ist nur „best effort“: Läufe starten verspätet, entfallen unter Last oder bei manchen Konten
+nie. Zuverlässiger ist ein kostenloser externer Cron-Dienst, der den Workflow per API startet
+(`workflow_dispatch`). Mehrere Auslöser sind unkritisch: Der Job `check` beendet automatische Läufe, sobald
+das Briefing von heute online ist.
+
+1. **Token (GitHub):** Profilbild → **Settings** → **Developer settings** → **Personal access tokens** →
+   **Fine-grained tokens** → **Generate new token**
+   - Name `cron-job daily-ai-briefing`, Ablauf z. B. 1 Jahr (Erinnerung in den Kalender)
+   - Repository access: **Only select repositories** → `daily-ai-briefing`
+   - Permissions → Repository permissions → **Actions: Read and write** – sonst nichts
+   - Token kopieren (wird nur einmal angezeigt). Es kann nur Workflows dieses Repos starten, keinen Code ändern.
+2. **cron-job.org:** kostenlos registrieren → **Create cronjob**
+   - URL: `https://api.github.com/repos/Davis88-git/daily-ai-briefing/actions/workflows/daily-briefing.yml/dispatches`
+   - Ausführung: täglich um **05:35** und **06:35**, Zeitzone **Europe/Berlin**
+     (der zweite Termin wird nur wirksam, wenn der erste nichts veröffentlicht hat)
+   - Erweitert: Methode **POST**; Header `Authorization: Bearer <Token>`, `Accept: application/vnd.github+json`,
+     `Content-Type: application/json`; Request-Body `{"ref":"main","inputs":{"force":"false"}}`
+   - Benachrichtigung bei Fehlschlag aktivieren
+3. **Testen:** **Test run** → Antwort `204` → unter Actions erscheint ein Lauf „Manually run by …“. Ist das
+   Briefing von heute schon online, endet er nach dem Job `check` – das ist gewollt.
 
 ## Auf dem Smartphone
 
@@ -133,5 +163,7 @@ Links öffnen im In-App-Browser; „Fertig“ führt zurück zum Briefing.
   `config.yaml` eintragen.
 - Repo und Seite sind öffentlich (Seite mit `noindex`). Der API-Key liegt nur im Actions-Secret bzw. in der
   lokalen `.env`.
+- Das Token des externen Auslösers liegt bei cron-job.org und darf nur Workflows dieses Repos starten;
+  schlimmstenfalls könnte jemand damit zusätzliche Läufe auslösen. Bei Verdacht in GitHub widerrufen.
 - LLM-Ausgaben gelten als nicht vertrauenswürdig: Jinja2-Autoescaping, nur `http(s)`-Links aus dem Feed,
   Content-Security-Policy mit Hashes, Feed-Texte im Prompt als Daten markiert.

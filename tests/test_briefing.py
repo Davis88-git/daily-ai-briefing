@@ -1,4 +1,5 @@
 import gzip
+import io
 import json
 import re
 import tempfile
@@ -12,6 +13,7 @@ from google.genai import errors
 
 from briefing.config import Config
 from briefing.feeds import Article, FeedResult, _download, article_key, normalize_url, select_candidates
+from briefing.guard import decide, published_today
 from briefing.llm import Assessment, LLMError, assess, parse_assessments, split_chunks
 from briefing.render import RunInfo, build_items, csp_hash, render_site
 from briefing.seen import SeenStore
@@ -183,8 +185,37 @@ class RenderTests(unittest.TestCase):
             style = re.search(r"<style>(.*?)</style>", html, re.S).group(1)
             self.assertIn(f"script-src {csp_hash(script)}", html)
             self.assertIn(f"style-src {csp_hash(style)}", html)
-            self.assertEqual(json.loads((out / "version.json").read_text())["version"], version)
+            version_doc = json.loads((out / "version.json").read_text())
+            self.assertEqual(version_doc["version"], version)
+            self.assertTrue(published_today(version_doc, NOW))
             self.assertEqual(json.loads((out / "manifest.webmanifest").read_text())["start_url"], "./")
+
+
+class GuardTests(unittest.TestCase):
+    NOW = datetime(2026, 12, 4, 5, 0, tzinfo=timezone.utc)  # 06:00 in Berlin
+
+    @staticmethod
+    def serve(doc: dict) -> MagicMock:
+        response = MagicMock()
+        response.__enter__.return_value = io.BytesIO(json.dumps(doc).encode())
+        return response
+
+    def test_published_today_compares_dates_with_page_offset(self):
+        doc = {"generated_local": "2026-12-04T00:30:00+01:00"}
+        self.assertTrue(published_today(doc, self.NOW))
+        self.assertFalse(published_today({"generated_local": "2026-12-03T23:30:00+01:00"}, self.NOW))
+
+    def test_decide_skips_only_automatic_runs_and_fails_open(self):
+        today = {"generated_at": "2026-12-04T04:20:00Z", "generated_local": "2026-12-04T05:20:00+01:00"}
+        with patch("briefing.guard.urllib.request.urlopen", return_value=self.serve(today)) as urlopen:
+            self.assertFalse(decide(False, "https://example.com/site/", self.NOW)[0])
+            self.assertTrue(urlopen.call_args.args[0].startswith("https://example.com/site/version.json?t="))
+            self.assertTrue(decide(True, "https://example.com/site", self.NOW)[0])
+        old_format = {"generated_at": "2026-12-04T04:20:00Z"}
+        with patch("briefing.guard.urllib.request.urlopen", return_value=self.serve(old_format)):
+            self.assertTrue(decide(False, "https://example.com/site", self.NOW)[0])
+        with patch("briefing.guard.urllib.request.urlopen", side_effect=OSError("offline")):
+            self.assertTrue(decide(False, "https://example.com/site", self.NOW)[0])
 
 
 if __name__ == "__main__":

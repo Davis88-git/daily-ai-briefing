@@ -209,6 +209,7 @@ def render_site(
     version_doc = {
         "version": version,
         "generated_at": generated_utc.strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "generated_local": local_now.isoformat(timespec="seconds"),
         "items": len(items),
     }
     _write(out_dir / "version.json", json.dumps(version_doc) + "\n")

@@ -2,9 +2,14 @@ name: Daily AI Briefing
 
 on:
   schedule:
-    - cron: "17 4 * * *"   # UTC: 05:17 MEZ / 06:17 MESZ; GitHub startet Cron-Läufe oft verzögert
-    - cron: "49 7 4 12 *"  # TEMP: einmaliger Test des Zeitplans am 04.12. (07:49 UTC), wird wieder entfernt
+    - cron: "17 4 * * *"   # UTC: 05:17 MEZ / 06:17 MESZ; GitHub startet Cron-Läufe verzögert oder (je nach Konto) gar nicht
+  # Manuell per "Run workflow" (force = an) und für externe Auslöser per API mit force=false (README: cron-job.org).
   workflow_dispatch:
+    inputs:
+      force:
+        description: "Auch ausführen, wenn das heutige Briefing schon online ist"
+        type: boolean
+        default: true
 
 permissions:
   contents: read
@@ -14,19 +19,42 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  build:
+  # Mehrere Auslöser pro Tag sind gewollt (Redundanz, Wiederholung nach Fehlern): automatische Läufe
+  # ohne force werden übersprungen, sobald das Briefing von heute online ist.
+  check:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 5
     permissions:
-      contents: write   # Commit von data/seen.json
+      contents: read
       pages: read       # configure-pages prüft die Pages-Einrichtung
+    outputs:
+      run: ${{ steps.guard.outputs.run }}
     steps:
       - name: Checkout
         uses: actions/checkout@v7
 
       # Bricht früh ab, falls Pages nicht auf "GitHub Actions" steht – vor API-Aufruf und Commit.
       - name: Check GitHub Pages setup
+        id: pages
         uses: actions/configure-pages@v6
+
+      - name: Skip if today's briefing is already online
+        id: guard
+        env:
+          FORCE: ${{ inputs.force }}
+          PAGE_URL: ${{ steps.pages.outputs.base_url }}
+        run: python3 -m briefing.guard
+
+  build:
+    needs: check
+    if: needs.check.outputs.run == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: write   # Commit von data/seen.json
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
 
       - name: Set up Python
         uses: actions/setup-python@v7
