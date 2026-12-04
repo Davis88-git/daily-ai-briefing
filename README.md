@@ -113,8 +113,9 @@ Alles Fachliche steht in `config.yaml` und wird beim Laden validiert (Tippfehler
 - Push des `seen.json`-Commits abgelehnt – Workflow-Rechte auf **Read and write** setzen (Schritt 5).
 - Feed dauerhaft „nicht erreichbar“ – URL prüfen oder `enabled: false`; der Rest läuft weiter.
 - Morgens kein neues Briefing – unter Actions prüfen, ob überhaupt ein Lauf gestartet wurde. Wenn nicht:
-  externen Auslöser einrichten bzw. dessen Ausführungsverlauf prüfen (`401` = Token abgelaufen → neu erzeugen
-  und eintragen). GitHubs eigenen Cron registriert eine geänderte Cron-Zeile neu; hilft das nicht, liegt es an
+  externen Auslöser einrichten bzw. dessen Ausführungsverlauf prüfen (Statuscodes siehe
+  [Externer Zeitplan](#externer-zeitplan-cron-joborg); `401 Bad credentials` = Token abgelaufen → neu erzeugen und
+  eintragen). GitHubs eigenen Cron registriert eine geänderte Cron-Zeile neu; hilft das nicht, liegt es an
   GitHub (Support-Ticket mit Repo-URL und erwarteter UTC-Zeit).
 
 ## Externer Zeitplan (cron-job.org)
@@ -130,15 +131,31 @@ das Briefing von heute online ist.
    - Repository access: **Only select repositories** → `daily-ai-briefing`
    - Permissions → Repository permissions → **Actions: Read and write** – sonst nichts
    - Token kopieren (wird nur einmal angezeigt). Es kann nur Workflows dieses Repos starten, keinen Code ändern.
-2. **cron-job.org:** kostenlos registrieren → **Create cronjob**
-   - URL: `https://api.github.com/repos/Davis88-git/daily-ai-briefing/actions/workflows/daily-briefing.yml/dispatches`
-   - Ausführung: täglich um **05:35** und **06:35**, Zeitzone **Europe/Berlin**
-     (der zweite Termin wird nur wirksam, wenn der erste nichts veröffentlicht hat)
-   - Erweitert: Methode **POST**; Header `Authorization: Bearer <Token>`, `Accept: application/vnd.github+json`,
-     `Content-Type: application/json`; Request-Body `{"ref":"main","inputs":{"force":"false"}}`
-   - Benachrichtigung bei Fehlschlag aktivieren
-3. **Testen:** **Test run** → Antwort `204` → unter Actions erscheint ein Lauf „Manually run by …“. Ist das
+2. **cron-job.org:** kostenlos registrieren → **Cronjob erstellen**
+   - **Allgemein:** URL `https://api.github.com/repos/Davis88-git/daily-ai-briefing/actions/workflows/daily-briefing.yml/dispatches`;
+     Ausführung **Benutzerdefiniert**: Stunden `5` und `6`, Minuten `35`, sonst alles (der zweite Termin wird nur
+     wirksam, wenn der erste nichts veröffentlicht hat)
+   - **Erweitert:** Zeitzone **Europe/Berlin**, Anfrage-Methode **POST**, Anfrage-Body
+     `{"ref":"main","inputs":{"force":"false"}}`, Schalter **„Erfordert HTTP-Authentifizierung“ aus** und diese
+     Header (Key und Wert jeweils getrennt eintragen):
+
+     | Key | Wert |
+     |---|---|
+     | `Authorization` | `Bearer github_pat_…` (das Wort `Bearer`, ein Leerzeichen, dann das Token) |
+     | `Accept` | `application/vnd.github+json` |
+     | `Content-Type` | `application/json` |
+
+   - **Benachrichtigungen:** bei Fehlschlag aktivieren
+3. **Testen:** **Testlauf** → Status `204` → unter Actions erscheint ein Lauf „Manually run by …“. Ist das
    Briefing von heute schon online, endet er nach dem Job `check` – das ist gewollt.
+
+   | Status | Ursache |
+   |---|---|
+   | `401 Requires authentication` | Header falsch: Key nicht genau `Authorization` oder Wert ohne `Bearer ` davor |
+   | `401 Bad credentials` | Token falsch, unvollständig kopiert oder abgelaufen |
+   | `403 Must have admin rights …` | Schalter „Erfordert HTTP-Authentifizierung“ ist an |
+   | `403 Resource not accessible …` | Token ohne *Actions: Read and write* oder ohne dieses Repo |
+   | `404` / `422` | URL bzw. Anfrage-Body falsch |
 
 ## Auf dem Smartphone
 
