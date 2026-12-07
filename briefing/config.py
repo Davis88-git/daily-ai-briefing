@@ -53,6 +53,7 @@ class Filter(_Strict):
     snippet_chars: int = Field(600, ge=100, le=4000)
     min_coverage: float = Field(0.9, gt=0, le=1)
     max_items_on_page: int = Field(40, ge=1)
+    max_items_per_source: int = Field(5, ge=1)
     seen_retention_days: int = Field(14, ge=1, le=365)
 
 

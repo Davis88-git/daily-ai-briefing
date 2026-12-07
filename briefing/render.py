@@ -79,7 +79,13 @@ def build_items(candidates: list[Article], assessments: dict[str, Assessment], c
         if (v := assessments.get(a.key)) is not None and v.relevance_score >= cfg.filter.min_score
     ]
     items.sort(key=lambda i: (i.score, i.published), reverse=True)
-    return items[: cfg.filter.max_items_on_page]
+    per_source: dict[str, int] = {}
+    selected: list[BriefingItem] = []
+    for item in items:
+        if per_source.get(item.source, 0) < cfg.filter.max_items_per_source:
+            per_source[item.source] = per_source.get(item.source, 0) + 1
+            selected.append(item)
+    return selected[: cfg.filter.max_items_on_page]
 
 
 def csp_hash(value: str) -> Markup:

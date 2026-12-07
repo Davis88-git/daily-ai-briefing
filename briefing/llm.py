@@ -76,6 +76,7 @@ Rules:
 - Plain text only: no markdown, no URLs, do not merely repeat the title.
 - Articles matching an exclusion get a relevance_score of at most 3.
 - If several articles cover the same event, give the most informative one the highest score and the others at most {max(1, minimum - 2)}.
+- Be vendor-neutral: judge news about Google, OpenAI, Anthropic, Meta, Microsoft, Mistral, open-source projects and others by the same standard. A company's own blog post is not more relevant than independent reporting; promotional posts without substantial news score low.
 - If no category fits, use "{cfg.categories[-1]}".
 
 Reader interests (raise relevance):

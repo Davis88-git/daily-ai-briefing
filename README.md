@@ -11,7 +11,7 @@ GitHub Pages liefert aus. Kein Login, kein Server, kein Build-Tooling.
 ```text
 Auslöser: Cron 04:17 UTC (GitHub) und/oder externer Cron (cron-job.org, empfohlen) oder „Run workflow“
                ─► Wächter: automatische Läufe enden hier, wenn das Briefing von heute schon online ist
-               ─► Feeds abrufen (parallel, Timeout, letzte 24 h + 2 h Puffer, max. 20 je Feed)
+               ─► Feeds abrufen (parallel, Timeout, letzte 48 h + 2 h Puffer, max. 20 je Feed)
                ─► nur neue Artikel (data/seen.json, Einträge > 14 Tage werden bereinigt)
                ─► Gemini: 1 Batch-Request (ab 81 Kandidaten 2) → je ID: relevance_score, category, summary
                ─► Merge per ID: Titel, URL, Quelle, Zeitpunkt 1:1 aus dem Feed – nie vom LLM
@@ -77,11 +77,16 @@ uv pip install --python .venv\Scripts\python.exe -r requirements.txt
 Alles Fachliche steht in `config.yaml` und wird beim Laden validiert (Tippfehler führen zu Exit 1 mit Hinweis).
 
 - **Sprache:** `language: de | en` (bei `en` auch die Kategorien übersetzen).
-- **Relevanz:** `filter.min_score` (Standard 7), `interests`, `exclusions`, `audience`.
+- **Relevanz:** `filter.min_score` (Standard 6), `interests`, `exclusions`, `audience`. Gemini ist angewiesen,
+  Anbieter (Google, OpenAI, Anthropic, Meta …) gleich zu behandeln und Eigen-PR nicht höher zu bewerten.
+- **Vielfalt:** `filter.max_items_per_source` (Standard 5) begrenzt die Meldungen je Quelle auf der Seite.
 - **Kategorien:** feste Liste in Anzeigereihenfolge; Gemini muss eine davon wählen (Enum im Schema).
   Die letzte ist die Auffangkategorie.
-- **Feeds:** `name`, `url`, optional `enabled: false` und `max_items`. Optionale, geprüfte Feeds stehen
-  deaktiviert in der Datei.
+- **Feeds:** `name`, `url`, optional `enabled: false` und `max_items`. Schwerpunkt sind unabhängige Medien
+  (international und deutschsprachig), Herstellerblogs ergänzen; optionale, geprüfte Feeds stehen deaktiviert
+  in der Datei.
+- **Zeitfenster:** `filter.lookback_hours` (48) – dank `seen.json` erscheint nichts doppelt; nach einem
+  ausgefallenen Tag werden verpasste Artikel nachgeholt.
 - **Modelle:** `models.primary` / `models.fallback`, Retry-Verhalten, optional `thinking_level`.
 - **Volumen:** bis `max_articles_per_request` (80) genau 1 Request, darüber 2; harte Grenze `max_candidates` (160).
 
@@ -107,6 +112,8 @@ Alles Fachliche steht in `config.yaml` und wird beim Laden validiert (Tippfehler
 
 - `HTTP 429 RESOURCE_EXHAUSTED` – Free-Tier-Limit; es wird mit Backoff wiederholt und dann das Fallback-Modell
   genutzt. Tritt es dauerhaft auf, `max_items_per_feed` senken oder Feeds deaktivieren.
+- `HTTP 503 UNAVAILABLE … high demand` – Gemini überlastet (trifft Free Tier zuerst). Nach Retries auf beiden
+  Modellen bricht der Lauf ab; ein zweiter Termin beim externen Auslöser (z. B. 07:00) holt das Briefing nach.
 - `HTTP 404 NOT_FOUND` beim Modell – Modell-ID in `config.yaml` prüfen (Fallback greift automatisch).
 - `HTTP 400 API key not valid` – Secret `GEMINI_API_KEY` neu setzen.
 - `Get Pages site failed` – Pages-Quelle steht nicht auf **GitHub Actions** (Einrichtung Schritt 4).

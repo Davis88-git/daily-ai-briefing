@@ -20,18 +20,19 @@ models:
   thinking_level: null             # null = Modell-Standard; sonst minimal | low | medium | high
   request_timeout_seconds: 300
   max_attempts: 3                  # Versuche pro Modell bei 429/5xx/Timeout/ungültiger Antwort
-  retry_backoff_seconds: [20, 60]  # Wartezeit vor Versuch 2 bzw. 3
+  retry_backoff_seconds: [30, 120] # Wartezeit vor Versuch 2 bzw. 3 (503 „high demand“ dauert oft Minuten)
 
 filter:
-  min_score: 7                     # nur relevance_score >= min_score erscheint auf der Seite
-  lookback_hours: 24
-  overlap_hours: 2                 # Puffer für verspätete Cron-Starts; Dubletten verhindert seen.json
+  min_score: 6                     # nur relevance_score >= min_score erscheint auf der Seite
+  lookback_hours: 48               # holt nach einem ausgefallenen Tag Verpasstes nach; Dubletten verhindert seen.json
+  overlap_hours: 2                 # Puffer für verspätete Cron-Starts
   max_items_per_feed: 20           # neueste N neue Artikel je Feed
   max_articles_per_request: 80     # bis hierhin genau 1 Gemini-Request, darüber 2
   max_candidates: 160              # harte Obergrenze (höchstens 2 × max_articles_per_request)
   snippet_chars: 600               # gekürzter, HTML-freier Anreißer je Artikel im Prompt
   min_coverage: 0.9                # Anteil bewerteter Artikel, sonst gilt der Versuch als fehlgeschlagen
   max_items_on_page: 40
+  max_items_per_source: 5          # Vielfalt: höchstens N Meldungen je Quelle auf der Seite
   seen_retention_days: 14
 
 fetch:
@@ -74,47 +75,71 @@ categories:
   - "Sonstiges"
 
 # RSS/Atom-Feeds. Optional je Feed: name (sonst Feed-Titel), enabled (Standard true), max_items.
-# Alle URLs geprüft am 03.12.2026. Nicht aufgenommen: Anthropic & Golem KI (kein Feed, 404),
-# VentureBeat (429), arXiv cs.AI (400+ Einträge/Tag), heise Gesamtfeed (zu breit).
+# Schwerpunkt unabhängige Medien; Herstellerblogs nur als Ergänzung (Google, Anthropic, Meta & Co. sollen
+# über die Berichterstattung gleich gewichtet erscheinen – Anthropic, Meta, Mistral bieten keinen Feed an).
+# Alle URLs geprüft am 07.12.2026. Nicht aufgenommen: Anthropic, Mistral, Golem KI (404), Meta AI (ungültig),
+# VentureBeat (429), Engadget (403), arXiv cs.AI (400+ Einträge/Tag), heise Gesamtfeed (zu breit).
 feeds:
-  - name: "OpenAI"
-    url: "https://openai.com/news/rss.xml"
-  - name: "Google DeepMind"
-    url: "https://deepmind.google/blog/rss.xml"
-  - name: "Google Research"
-    url: "https://research.google/blog/rss/"
-  - name: "Google AI"
-    url: "https://blog.google/innovation-and-ai/technology/ai/rss/"
-  - name: "Hugging Face"
-    url: "https://huggingface.co/blog/feed.xml"
-  - name: "Microsoft Research"
-    url: "https://www.microsoft.com/en-us/research/feed/"
-  - name: "NVIDIA Blog"
-    url: "https://blogs.nvidia.com/feed/"
-  - name: "MIT Technology Review"
-    url: "https://www.technologyreview.com/topic/artificial-intelligence/feed"
+  # Unabhängige Medien – international
   - name: "The Verge"
     url: "https://www.theverge.com/rss/ai-artificial-intelligence/index.xml"
   - name: "TechCrunch"
     url: "https://techcrunch.com/category/artificial-intelligence/feed/"
   - name: "Ars Technica"
     url: "https://arstechnica.com/ai/feed/"
-  - name: "Simon Willison"
-    url: "https://simonwillison.net/atom/everything/"
-  - name: "The Decoder"
-    url: "https://the-decoder.de/feed/"
-  - name: "heise online"
-    url: "https://www.heise.de/thema/Kuenstliche-Intelligenz.xml"
-
-  # Optional – bei Bedarf auf enabled: true setzen.
+  - name: "MIT Technology Review"
+    url: "https://www.technologyreview.com/topic/artificial-intelligence/feed"
+  - name: "Wired"
+    url: "https://www.wired.com/feed/tag/ai/latest/rss"
+  - name: "ZDNet"
+    url: "https://www.zdnet.com/topic/artificial-intelligence/rss.xml"
   - name: "IEEE Spectrum"
     url: "https://spectrum.ieee.org/feeds/topic/artificial-intelligence.rss"
-    enabled: false
+  - name: "TechCrunch Transportation"
+    url: "https://techcrunch.com/category/transportation/feed/"
+
+  # Unabhängige Medien – deutschsprachig
+  - name: "heise online"
+    url: "https://www.heise.de/thema/Kuenstliche-Intelligenz.xml"
+  - name: "The Decoder"
+    url: "https://the-decoder.de/feed/"
   - name: "t3n"
     url: "https://t3n.de/tag/kuenstliche-intelligenz/rss.xml"
-    enabled: false
+  - name: "Golem.de"
+    url: "https://rss.golem.de/rss.php?feed=ATOM1.0"     # Gesamtfeed; Gemini filtert auf KI-Bezug
+  - name: "netzpolitik.org"
+    url: "https://netzpolitik.org/feed/"                # Regulierung, Datenschutz, KI-Politik
+
+  # Praxis & Einordnung
+  - name: "Simon Willison"
+    url: "https://simonwillison.net/atom/everything/"
   - name: "Latent Space"
     url: "https://latent.space/feed"
+
+  # Herstellerblogs (Primärquellen)
+  - name: "OpenAI"
+    url: "https://openai.com/news/rss.xml"
+  - name: "Google DeepMind"
+    url: "https://deepmind.google/blog/rss.xml"
+  - name: "Hugging Face"
+    url: "https://huggingface.co/blog/feed.xml"
+  - name: "NVIDIA Blog"
+    url: "https://blogs.nvidia.com/feed/"
+  - name: "Microsoft Research"
+    url: "https://www.microsoft.com/en-us/research/feed/"
+
+  # Optional – bei Bedarf auf enabled: true setzen.
+  - name: "Google Research"
+    url: "https://research.google/blog/rss/"
+    enabled: false
+  - name: "Google AI"
+    url: "https://blog.google/innovation-and-ai/technology/ai/rss/"
+    enabled: false
+  - name: "Spiegel Netzwelt"
+    url: "https://www.spiegel.de/netzwelt/index.rss"
+    enabled: false
+  - name: "MarkTechPost"
+    url: "https://www.marktechpost.com/feed/"
     enabled: false
   - name: "Import AI"
     url: "https://importai.substack.com/feed"
@@ -124,9 +149,6 @@ feeds:
     enabled: false
   - name: "AWS Machine Learning"
     url: "https://aws.amazon.com/blogs/machine-learning/feed/"
-    enabled: false
-  - name: "TechCrunch Transportation"
-    url: "https://techcrunch.com/category/transportation/feed/"
     enabled: false
   - name: "IEEE Spectrum Transportation"
     url: "https://spectrum.ieee.org/feeds/topic/transportation.rss"

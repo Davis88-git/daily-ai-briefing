@@ -163,6 +163,15 @@ class LlmTests(unittest.TestCase):
 
 
 class RenderTests(unittest.TestCase):
+    def test_build_items_caps_items_per_source_keeping_best(self):
+        cfg = make_config(max_items_per_source=2)
+        a1, a2, a3 = (make_article(n, "A") for n in range(1, 4))
+        b4 = make_article(4, "B")
+        scores = {a1.key: 9, a2.key: 6, a3.key: 8, b4.key: 7}
+        assessments = {k: Assessment(s, "Modelle", "x") for k, s in scores.items()}
+        items = build_items([a1, a2, a3, b4], assessments, cfg)
+        self.assertEqual([i.title for i in items], [a1.title, a3.title, b4.title])
+
     def test_feed_metadata_kept_llm_text_escaped_and_csp_matches(self):
         cfg = make_config()
         good, weak = make_article(1), make_article(2)
