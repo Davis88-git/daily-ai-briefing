@@ -78,6 +78,18 @@ class Feed(_Strict):
         return value
 
 
+class Podcasts(_Strict):
+    enabled: bool = True
+    lookback_hours: int = Field(72, ge=1, le=336)
+    max_episodes_per_run: int = Field(5, ge=1, le=20)
+    max_transcript_chars: int = Field(100_000, ge=2_000, le=400_000)
+    feeds: list[Feed] = Field(default_factory=list)
+
+    @property
+    def enabled_feeds(self) -> list[Feed]:
+        return [f for f in self.feeds if f.enabled] if self.enabled else []
+
+
 class Config(_Strict):
     site: Site = Field(default_factory=Site)
     language: Literal["de", "en"] = "de"
@@ -89,6 +101,7 @@ class Config(_Strict):
     exclusions: list[str] = Field(default_factory=list)
     categories: list[str] = Field(min_length=2)
     feeds: list[Feed] = Field(min_length=1)
+    podcasts: Podcasts = Field(default_factory=Podcasts)
 
     @field_validator("categories")
     @classmethod

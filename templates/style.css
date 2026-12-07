@@ -92,6 +92,9 @@ h2 {
 .byline { margin: .35rem 0 0; color: var(--muted); font-size: .8125rem; }
 .badge { color: var(--badge); font-weight: 600; }
 .summary { margin: .5rem 0 0; }
+.points { margin: .5rem 0 0; padding-left: 1.2rem; }
+.points li { margin: .25rem 0; }
+.points li::marker { color: var(--accent); }
 .empty { margin: 2.5rem 0; color: var(--muted); text-align: center; }
 .footer {
   margin-top: 2rem;

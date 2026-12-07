@@ -13,8 +13,9 @@ from jinja2 import Environment, FileSystemLoader, StrictUndefined
 from markupsafe import Markup
 
 from .config import Config
-from .feeds import Article
-from .llm import Assessment
+from .feeds import Article, normalize_url
+from .llm import Assessment, EpisodeDigest
+from .podcasts import Episode
 
 UI = {
     "de": {
@@ -31,6 +32,9 @@ UI = {
         "stats": "{checked} neue Artikel geprüft · {ok}/{total} Quellen erreichbar",
         "failed": "Nicht erreichbar",
         "dry_run": "Testlauf (Dry-Run): Bewertungen und Zusammenfassungen sind Platzhalter ohne KI.",
+        "podcasts": "Aus Podcasts",
+        "episodes": ("{n} Podcast-Folge", "{n} Podcast-Folgen"),
+        "minutes": "{n} Min.",
     },
     "en": {
         "weekdays": ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"),
@@ -46,6 +50,9 @@ UI = {
         "stats": "{checked} new articles checked · {ok}/{total} sources reachable",
         "failed": "Unreachable",
         "dry_run": "Dry run: scores and summaries are placeholders, no AI involved.",
+        "podcasts": "From podcasts",
+        "episodes": ("{n} podcast episode", "{n} podcast episodes"),
+        "minutes": "{n} min",
     },
 }
 
@@ -61,6 +68,18 @@ class BriefingItem:
     summary: str
 
 
+@dataclass(frozen=True)
+class PodcastItem:
+    title: str
+    url: str
+    show: str
+    published: datetime
+    duration_minutes: int | None
+    score: int
+    summary: str
+    key_points: tuple[str, ...]
+
+
 @dataclass
 class RunInfo:
     generated_at: datetime
@@ -69,6 +88,26 @@ class RunInfo:
     checked: int = 0
     models: list[str] = field(default_factory=list)
     dry_run: bool = False
+    notes: list[str] = field(default_factory=list)
+
+
+def build_podcast_items(
+    episodes: list[Episode], digests: dict[str, EpisodeDigest], cfg: Config
+) -> list[PodcastItem]:
+    """Merge per ID: Titel, Link, Sendung, Datum und Dauer stammen ausschließlich aus dem Feed."""
+    items = [
+        PodcastItem(e.title, e.url, e.show, e.published, e.duration_minutes, d.relevance_score, d.summary, d.key_points)
+        for e in episodes
+        if (d := digests.get(e.key)) is not None and d.relevance_score >= cfg.filter.min_score
+    ]
+    items.sort(key=lambda i: i.published, reverse=True)
+    return items
+
+
+def drop_covered(items: list[BriefingItem], podcasts: list[PodcastItem]) -> list[BriefingItem]:
+    """Shownotes einer Folge nicht zusätzlich als Artikel zeigen."""
+    covered = {normalize_url(p.url) for p in podcasts}
+    return [i for i in items if normalize_url(i.url) not in covered]
 
 
 def build_items(candidates: list[Article], assessments: dict[str, Assessment], cfg: Config) -> list[BriefingItem]:
@@ -130,6 +169,20 @@ def _item_view(item: BriefingItem, tz: ZoneInfo, lang: str) -> dict:
     }
 
 
+def _podcast_view(item: PodcastItem, tz: ZoneInfo, lang: str) -> dict:
+    duration = UI[lang]["minutes"].format(n=item.duration_minutes) if item.duration_minutes else ""
+    return {
+        "title": item.title,
+        "url": item.url,
+        "show": item.show,
+        "summary": item.summary,
+        "points": list(item.key_points),
+        "duration": duration,
+        "iso": item.published.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "when": _short(item.published.astimezone(tz), lang),
+    }
+
+
 def _manifest(cfg: Config) -> dict:
     # Relative URLs: die Seite liegt als Project Site unter /<repo>/.
     return {
@@ -164,8 +217,10 @@ def render_site(
     out_dir: Path,
     template_dir: Path,
     static_dir: Path,
+    podcasts: list[PodcastItem] | None = None,
 ) -> str:
     """Schreibt index.html, version.json, Manifest und Icons nach out_dir. Rückgabe: Version."""
+    podcasts = podcasts or []
     lang = cfg.language
     ui = UI[lang]
     tz = ZoneInfo(cfg.site.timezone)
@@ -182,6 +237,8 @@ def render_site(
     items_line = _plural(ui["count"], len(items))
     if items:
         items_line += " " + _plural(ui["sources"], len({i.source for i in items}))
+    if podcasts:
+        items_line += " · " + _plural(ui["episodes"], len(podcasts))
     models = ", ".join(dict.fromkeys(info.models))
 
     env = Environment(
@@ -201,6 +258,8 @@ def render_site(
         stamp=_stamp(local_now, lang),
         items_line=items_line,
         groups=groups,
+        podcasts=[_podcast_view(p, tz, lang) for p in podcasts],
+        notes=info.notes,
         empty_text=ui["empty"].format(min=cfg.filter.min_score),
         ai_note=ui["ai_note"].format(models=models) if models else "",
         stats=ui["stats"].format(
@@ -217,6 +276,7 @@ def render_site(
         "generated_at": generated_utc.strftime("%Y-%m-%dT%H:%M:%SZ"),
         "generated_local": local_now.isoformat(timespec="seconds"),
         "items": len(items),
+        "podcasts": len(podcasts),
     }
     _write(out_dir / "version.json", json.dumps(version_doc) + "\n")
     _write(out_dir / "manifest.webmanifest", json.dumps(_manifest(cfg), ensure_ascii=False, indent=2) + "\n")

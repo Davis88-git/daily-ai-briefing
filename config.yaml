@@ -156,3 +156,20 @@ feeds:
   - name: "The Decoder (EN)"
     url: "https://the-decoder.com/feed/"
     enabled: false
+# Podcasts mit Transkript im Feed (Podcasting 2.0, <podcast:transcript>). Folgen ohne Transkript werden
+# übersprungen. Alle neuen Folgen gehen in EINEN zusätzlichen Gemini-Request; scheitert er, erscheinen die
+# Artikel trotzdem und die Folgen werden beim nächsten Lauf nachgeholt.
+podcasts:
+  enabled: true
+  lookback_hours: 72               # Wochenend-Folgen erscheinen am Montag noch
+  max_episodes_per_run: 5          # neueste zuerst; weitere folgen am nächsten Tag
+  max_transcript_chars: 100000     # ~25k Tokens je Folge; längere Transkripte werden gekürzt
+  feeds:
+    - name: "heise KI-Update"
+      url: "https://kiupdate.podigee.io/feed/mp3"
+    - name: "Latent Space"
+      url: "https://api.substack.com/feed/podcast/1084089.rss"
+    - name: "Practical AI"
+      url: "https://changelog.com/practicalai/feed"
+    - name: "Dwarkesh Podcast"
+      url: "https://api.substack.com/feed/podcast/69345.rss"

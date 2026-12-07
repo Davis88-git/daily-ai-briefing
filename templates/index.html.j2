@@ -33,12 +33,15 @@
 {% if dry_run %}
 <div class="wrap"><p class="notice">{{ ui.dry_run }}</p></div>
 {% endif %}
-{% if groups %}
+{% if groups or podcasts %}
 <nav class="chips" aria-label="{{ ui.categories }}">
   <div class="wrap chip-row">
 {% for group in groups %}
     <a class="chip" href="#{{ group.anchor }}">{{ group.name }} <span>{{ group.entries|length }}</span></a>
 {% endfor %}
+{% if podcasts %}
+    <a class="chip" href="#podcasts">🎧 {{ ui.podcasts }} <span>{{ podcasts|length }}</span></a>
+{% endif %}
   </div>
 </nav>
 {% endif %}
@@ -56,14 +59,39 @@
     </article>
 {% endfor %}
   </section>
-{% else %}
-  <p class="empty">{{ empty_text }}</p>
 {% endfor %}
+{% if podcasts %}
+  <section class="category" id="podcasts">
+    <h2>🎧 {{ ui.podcasts }}</h2>
+{% for item in podcasts %}
+    <article class="card">
+      <h3><a href="{{ item.url }}" rel="noreferrer">{{ item.title }}</a></h3>
+      <p class="byline">{{ item.show }} · <time datetime="{{ item.iso }}">{{ item.when }}</time>{% if item.duration %} · {{ item.duration }}{% endif %}</p>
+{% if item.summary %}
+      <p class="summary">{{ item.summary }}</p>
+{% endif %}
+{% if item.points %}
+      <ul class="points">
+{% for point in item.points %}
+        <li>{{ point }}</li>
+{% endfor %}
+      </ul>
+{% endif %}
+    </article>
+{% endfor %}
+  </section>
+{% endif %}
+{% if not groups and not podcasts %}
+  <p class="empty">{{ empty_text }}</p>
+{% endif %}
 </main>
 <footer class="footer wrap">
 {% if ai_note %}
   <p>{{ ai_note }}</p>
 {% endif %}
+{% for note in notes %}
+  <p>{{ note }}</p>
+{% endfor %}
   <p>{{ stats }}</p>
 {% if failed %}
   <p>{{ ui.failed }}: {{ failed|join(", ") }}</p>

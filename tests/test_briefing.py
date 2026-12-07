@@ -11,10 +11,12 @@ from unittest.mock import MagicMock, patch
 
 from google.genai import errors
 
-from briefing.config import Config
+import briefing.__main__ as briefing_main
+from briefing.config import Config, Feed, Podcasts
 from briefing.feeds import Article, FeedResult, _download, article_key, normalize_url, select_candidates
 from briefing.guard import decide, published_today
 from briefing.llm import Assessment, LLMError, assess, parse_assessments, split_chunks
+from briefing.podcasts import Episode, ShowResult, episode_key, parse_show, transcript_to_text
 from briefing.render import RunInfo, build_items, csp_hash, render_site
 from briefing.seen import SeenStore
 
@@ -198,6 +200,55 @@ class RenderTests(unittest.TestCase):
             self.assertEqual(version_doc["version"], version)
             self.assertTrue(published_today(version_doc, NOW))
             self.assertEqual(json.loads((out / "manifest.webmanifest").read_text())["start_url"], "./")
+
+
+PODCAST_RSS = b"""<?xml version="1.0"?>
+<rss xmlns:podcast="https://podcastindex.org/namespace/1.0" xmlns:itunes="http://www.itunes.com/dtds/podcast-1.0.dtd">
+<channel><title>Show</title>
+<item><title>Mit Transkript</title><link>https://example.com/ep1</link><pubDate>Thu, 03 Dec 2026 03:00:00 GMT</pubDate>
+<itunes:duration>01:30:00</itunes:duration>
+<podcast:transcript url="https://example.com/ep1.json" type="application/json"/>
+<podcast:transcript url="https://example.com/ep1.vtt" type="text/vtt"/></item>
+<item><title>Ohne Transkript</title><link>https://example.com/ep2</link><pubDate>Thu, 03 Dec 2026 02:00:00 GMT</pubDate></item>
+<item><title>Zu alt</title><link>https://example.com/ep3</link><pubDate>Sun, 22 Nov 2026 02:00:00 GMT</pubDate>
+<podcast:transcript url="https://example.com/ep3.vtt" type="text/vtt"/></item>
+</channel></rss>"""
+
+
+class PodcastTests(unittest.TestCase):
+    def test_parse_show_keeps_recent_episodes_with_transcript_preferring_vtt(self):
+        cfg = make_config()
+        name, episodes = parse_show(Feed(url="https://example.com/feed"), PODCAST_RSS, cfg, NOW)
+        self.assertEqual(name, "Show")
+        self.assertEqual([(e.title, e.transcript_type, e.duration_minutes) for e in episodes],
+                         [("Mit Transkript", "text/vtt", 90)])
+        self.assertNotEqual(episodes[0].key, article_key(episodes[0].url))
+
+    def test_transcript_to_text_strips_vtt_timing_and_json_speakers(self):
+        vtt = "WEBVTT\n\nNOTE intern\nnicht zeigen\n\n1\n00:00:01.000 --> 00:00:02.000\n<v Anna>Hallo Welt.\n\n2\n00:00:02.000 --> 00:00:03.000\nHallo Welt.\nZweiter Satz."
+        self.assertEqual(transcript_to_text(vtt, "text/vtt"), "Hallo Welt. Zweiter Satz.")
+        raw = json.dumps({"segments": [{"speaker": "A", "body": "Eins."}, {"speaker": "A", "body": "Zwei."}, {"speaker": "B", "body": "Drei."}]})
+        self.assertEqual(transcript_to_text(raw, "application/json"), "A: Eins. Zwei. B: Drei.")
+
+    def test_podcast_failure_keeps_articles_and_leaves_episodes_unseen(self):
+        cfg = make_config().model_copy(update={"podcasts": Podcasts(feeds=[Feed(url="https://example.com/pod")])})
+        article = make_article(1)
+        episode = Episode(episode_key("https://example.com/ep1"), "Folge", "https://example.com/ep1", "Show",
+                          NOW, 30, "https://example.com/ep1.vtt", "text/vtt")
+        with tempfile.TemporaryDirectory() as tmp, \
+                patch("briefing.__main__.load_config", return_value=cfg), \
+                patch("briefing.__main__.make_client", return_value=object()), \
+                patch("briefing.__main__.fetch_all", return_value=[FeedResult(cfg.feeds[0], "Test", ok=True, articles=[article])]), \
+                patch("briefing.__main__.assess", return_value=({article.key: Assessment(8, "Modelle", "Kurz.")}, ["m"])), \
+                patch("briefing.__main__.fetch_shows", return_value=[ShowResult(cfg.podcasts.feeds[0], "Show", ok=True, episodes=[episode])]), \
+                patch("briefing.__main__.load_transcripts", return_value=[(episode, "x" * 600)]), \
+                patch("briefing.__main__.digest_podcasts", side_effect=LLMError("503")):
+            args = SimpleNamespace(config=None, seen=Path(tmp) / "seen.json", out=Path(tmp) / "out", dry_run=False)
+            self.assertEqual(briefing_main.run(args), briefing_main.EXIT_OK)
+            html = (Path(tmp) / "out" / "index.html").read_text(encoding="utf-8")
+            self.assertIn(article.title, html)
+            self.assertIn("Podcasts konnten heute nicht ausgewertet werden", html)
+            self.assertEqual(set(SeenStore.load(Path(tmp) / "seen.json").items), {article.key})
 
 
 class GuardTests(unittest.TestCase):

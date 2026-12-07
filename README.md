@@ -14,6 +14,7 @@ Auslöser: Cron 04:17 UTC (GitHub) und/oder externer Cron (cron-job.org, empfohl
                ─► Feeds abrufen (parallel, Timeout, letzte 48 h + 2 h Puffer, max. 20 je Feed)
                ─► nur neue Artikel (data/seen.json, Einträge > 14 Tage werden bereinigt)
                ─► Gemini: 1 Batch-Request (ab 81 Kandidaten 2) → je ID: relevance_score, category, summary
+               ─► Podcasts mit Transkript (optional): 1 weiterer Request → je Folge: Score, Zusammenfassung, Kernaussagen
                ─► Merge per ID: Titel, URL, Quelle, Zeitpunkt 1:1 aus dem Feed – nie vom LLM
                ─► dist/: index.html (Inline-CSS/JS), version.json, Manifest, Icons
                ─► Commit data/seen.json [skip ci] ─► Deploy auf GitHub Pages
@@ -22,7 +23,7 @@ Auslöser: Cron 04:17 UTC (GitHub) und/oder externer Cron (cron-job.org, empfohl
 | Pfad | Zweck |
 |---|---|
 | `config.yaml` | Feeds, Interessen, Ausschlüsse, Kategorien, Mindest-Score, Sprache, Modelle, Limits |
-| `briefing/` | Python-Paket (`python -m briefing`): `feeds.py` (ETL), `seen.py` (Dedupe), `llm.py` (Gemini), `render.py` (HTML), `guard.py` (Wächter gegen Doppelläufe) |
+| `briefing/` | Python-Paket (`python -m briefing`): `feeds.py` (ETL), `podcasts.py` (Podcast-Transkripte), `seen.py` (Dedupe), `llm.py` (Gemini), `render.py` (HTML), `guard.py` (Wächter gegen Doppelläufe) |
 | `templates/` | Jinja2-Template, CSS und Update-Check-Script (werden inline eingebettet, CSP per Hash) |
 | `static/` | App-Icons (SVG + PNG), erzeugt mit `tools/make_icons.py` |
 | `data/seen.json` | Bereits verarbeitete Artikel; wird nach jedem erfolgreichen Lauf committet |
@@ -87,6 +88,11 @@ Alles Fachliche steht in `config.yaml` und wird beim Laden validiert (Tippfehler
   in der Datei.
 - **Zeitfenster:** `filter.lookback_hours` (48) – dank `seen.json` erscheint nichts doppelt; nach einem
   ausgefallenen Tag werden verpasste Artikel nachgeholt.
+- **Podcasts:** Abschnitt `podcasts` – nur Feeds, die Transkripte per `<podcast:transcript>` mitliefern
+  (heise KI-Update, Latent Space, Practical AI, Dwarkesh). Gemini fasst je Folge zusammen und zieht 3–5
+  Kernaussagen heraus (Rubrik „🎧 Aus Podcasts“). Titel, Link, Sendung, Datum und Dauer kommen aus dem Feed.
+  Scheitert dieser Schritt, erscheinen die Artikel trotzdem; die Folgen werden beim nächsten Lauf nachgeholt.
+  Abschalten: `podcasts.enabled: false`. Ob ein Podcast Transkripte liefert: im Feed nach `podcast:transcript` suchen.
 - **Modelle:** `models.primary` / `models.fallback`, Retry-Verhalten, optional `thinking_level`.
 - **Volumen:** bis `max_articles_per_request` (80) genau 1 Request, darüber 2; harte Grenze `max_candidates` (160).
 

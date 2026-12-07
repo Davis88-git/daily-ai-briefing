@@ -11,8 +11,9 @@ from pathlib import Path
 
 from .config import ConfigError, load_config
 from .feeds import fetch_all, select_candidates
-from .llm import LLMError, assess, make_client, mock_assess
-from .render import RunInfo, build_items, render_site
+from .llm import LLMError, assess, digest_podcasts, make_client, mock_assess, mock_digest
+from .podcasts import fetch_shows, load_transcripts, select_episodes
+from .render import RunInfo, build_items, build_podcast_items, drop_covered, render_site
 from .seen import SeenStore
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -100,19 +101,51 @@ def run(args: argparse.Namespace) -> int:
     else:
         assessments, models = assess(candidates, cfg, client=client)
 
-    items = build_items(candidates, assessments, cfg)
+    podcast_items, digested, notes, shows_total = [], {}, [], 0
+    if cfg.podcasts.enabled_feeds:
+        shows = fetch_shows(cfg, now)
+        shows_total = len(shows)
+        for show in shows:
+            if show.ok:
+                log.info("Podcast ok: %s – %d Folge(n) mit Transkript im Zeitfenster", show.name, len(show.episodes))
+            else:
+                failed.append(f"{show.name} ({show.error})")
+                log.warning("Podcast-Feed fehlgeschlagen: %s – %s", show.name, show.error)
+                annotate("warning", f"Podcast-Feed fehlgeschlagen: {show.name} – {show.error}")
+        episodes = select_episodes(shows, seen.keys(), cfg)
+        loaded = load_transcripts(episodes, cfg)
+        log.info("%d neue Podcast-Folge(n), %d Transkript(e) geladen", len(episodes), len(loaded))
+        if loaded and args.dry_run:
+            digested = mock_digest(loaded, cfg)
+        elif loaded:
+            try:
+                digested, podcast_model = digest_podcasts(loaded, cfg, client=client)
+                models.append(podcast_model)
+            except LLMError as exc:
+                # Optionaler Teil: Artikel erscheinen trotzdem, Folgen werden beim nächsten Lauf nachgeholt.
+                log.warning("Podcasts übersprungen: %s", exc)
+                annotate("warning", f"Podcasts übersprungen: {exc}")
+                notes.append("🎧 Podcasts konnten heute nicht ausgewertet werden und folgen beim nächsten Lauf.")
+        podcast_items = build_podcast_items([e for e, _ in loaded], digested, cfg)
+
+    items = drop_covered(build_items(candidates, assessments, cfg), podcast_items)
     info = RunInfo(
         generated_at=now,
-        feeds_total=len(results),
+        feeds_total=len(results) + shows_total,
         feeds_failed=failed,
         checked=len(assessments),
         models=models,
         dry_run=args.dry_run,
+        notes=notes,
     )
     version = render_site(
-        cfg, items, info, out_dir=args.out, template_dir=ROOT / "templates", static_dir=ROOT / "static"
+        cfg, items, info, out_dir=args.out, template_dir=ROOT / "templates", static_dir=ROOT / "static",
+        podcasts=podcast_items,
     )
-    log.info("Seite erzeugt: %s (Version %s, %d Meldungen)", args.out / "index.html", version, len(items))
+    log.info(
+        "Seite erzeugt: %s (Version %s, %d Meldungen, %d Podcast-Folgen)",
+        args.out / "index.html", version, len(items), len(podcast_items),
+    )
 
     added = 0
     if args.dry_run:
@@ -120,6 +153,7 @@ def run(args: argparse.Namespace) -> int:
     else:
         # Erst nach erfolgreicher Bewertung und Rendering fortschreiben.
         added = seen.add((c.key for c in candidates if c.key in assessments), now)
+        added += seen.add(digested, now)
         seen.save()
         log.info("seen.json: +%d neu, -%d bereinigt, %d gesamt", added, pruned, len(seen.items))
 
@@ -128,11 +162,12 @@ def run(args: argparse.Namespace) -> int:
         "",
         "| Kennzahl | Wert |",
         "|---|---|",
-        f"| Quellen erreichbar | {len(results) - len(failed)}/{len(results)} |",
+        f"| Quellen erreichbar | {info.feeds_total - len(failed)}/{info.feeds_total} |",
         f"| Artikel im Zeitfenster | {in_window} |",
         f"| Neue Kandidaten | {len(candidates)} |",
         f"| Bewertet | {len(assessments)} |",
         f"| Auf der Seite (Score ≥ {cfg.filter.min_score}) | {len(items)} |",
+        f"| Podcast-Folgen ausgewertet / auf der Seite | {len(digested)} / {len(podcast_items)} |",
         f"| Modell(e) | {', '.join(dict.fromkeys(models)) or ('Dry-Run' if args.dry_run else '–')} |",
         f"| seen.json | +{added} / −{pruned} |",
     ]
