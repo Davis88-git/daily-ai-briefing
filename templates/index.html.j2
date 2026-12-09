@@ -4,7 +4,7 @@
 <html lang="{{ lang }}">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src {{ css|csp_hash }}; script-src {{ js|csp_hash }}; connect-src 'self'; img-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src {{ css|csp_hash }}; script-src {{ js|csp_hash }}; connect-src 'self'; img-src 'self'; media-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="color-scheme" content="light dark">
 <meta name="theme-color" content="#f5f6fa" media="(prefers-color-scheme: light)">
@@ -32,6 +32,22 @@
 </header>
 {% if dry_run %}
 <div class="wrap"><p class="notice">{{ ui.dry_run }}</p></div>
+{% endif %}
+{% if audio %}
+<div class="wrap">
+<section class="listen" aria-label="{{ ui.listen }}">
+  <p class="listen-head"><strong>▶ {{ ui.listen }}</strong> · {{ audio.duration }}</p>
+  <p class="listen-title">{{ audio.title }}</p>
+  <audio controls preload="metadata" src="{{ audio.src }}" data-title="{{ audio.title }}"></audio>
+  <p class="listen-note">{{ audio.note }}</p>
+  <details class="transcript">
+    <summary>{{ ui.transcript }}</summary>
+{% for turn in audio.turns %}
+    <p><strong>{{ turn.speaker }}:</strong> {{ turn.text }}</p>
+{% endfor %}
+  </details>
+</section>
+</div>
 {% endif %}
 {% if groups or podcasts %}
 <nav class="chips" aria-label="{{ ui.categories }}">

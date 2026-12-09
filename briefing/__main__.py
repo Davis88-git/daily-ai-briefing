@@ -9,11 +9,12 @@ import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
+from .audio import make_episode, mock_episode
 from .config import ConfigError, load_config
 from .feeds import fetch_all, select_candidates
 from .llm import LLMError, assess, digest_podcasts, make_client, mock_assess, mock_digest
 from .podcasts import fetch_shows, load_transcripts, select_episodes
-from .render import RunInfo, build_items, build_podcast_items, drop_covered, render_site
+from .render import RunInfo, build_items, build_podcast_items, drop_covered, render_site, version_for
 from .seen import SeenStore
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -129,6 +130,21 @@ def run(args: argparse.Namespace) -> int:
         podcast_items = build_podcast_items([e for e, _ in loaded], digested, cfg)
 
     items = drop_covered(build_items(candidates, assessments, cfg), podcast_items)
+
+    audio = None
+    if cfg.audio.enabled and (items or podcast_items):
+        if args.dry_run:
+            audio = mock_episode(items, podcast_items, cfg, version_for(now))
+        else:
+            try:
+                audio, audio_models = make_episode(items, podcast_items, cfg, version_for(now), client=client)
+                models.extend(audio_models)
+            except Exception as exc:
+                # Optionaler Teil: die Seite erscheint auch ohne Hörfassung.
+                log.warning("Audio übersprungen: %s", exc, exc_info=not isinstance(exc, LLMError))
+                annotate("warning", f"Audio übersprungen: {exc}"[:500])
+                notes.append("🎧 Die Hörfassung konnte heute nicht erzeugt werden.")
+
     info = RunInfo(
         generated_at=now,
         feeds_total=len(results) + shows_total,
@@ -141,6 +157,7 @@ def run(args: argparse.Namespace) -> int:
     version = render_site(
         cfg, items, info, out_dir=args.out, template_dir=ROOT / "templates", static_dir=ROOT / "static",
         podcasts=podcast_items,
+        audio=audio,
     )
     log.info(
         "Seite erzeugt: %s (Version %s, %d Meldungen, %d Podcast-Folgen)",
@@ -168,6 +185,7 @@ def run(args: argparse.Namespace) -> int:
         f"| Bewertet | {len(assessments)} |",
         f"| Auf der Seite (Score ≥ {cfg.filter.min_score}) | {len(items)} |",
         f"| Podcast-Folgen ausgewertet / auf der Seite | {len(digested)} / {len(podcast_items)} |",
+        f"| Hörfassung | {f'{audio.seconds // 60}:{audio.seconds % 60:02d} min, {len(audio.data) / 1e6:.1f} MB' if audio else '–'} |",
         f"| Modell(e) | {', '.join(dict.fromkeys(models)) or ('Dry-Run' if args.dry_run else '–')} |",
         f"| seen.json | +{added} / −{pruned} |",
     ]

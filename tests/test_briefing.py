@@ -1,3 +1,4 @@
+import base64
 import gzip
 import io
 import json
@@ -12,7 +13,10 @@ from unittest.mock import MagicMock, patch
 from google.genai import errors
 
 import briefing.__main__ as briefing_main
-from briefing.config import Config, Feed, Podcasts
+from briefing.audio import (
+    SAMPLE_RATE, AudioEpisode, Turn, cap_turns, encode_mp3, extract_audio, parse_script, split_turns, synthesize,
+)
+from briefing.config import Audio, Config, Feed, Podcasts
 from briefing.feeds import Article, FeedResult, _download, article_key, normalize_url, select_candidates
 from briefing.guard import decide, published_today
 from briefing.llm import Assessment, LLMError, assess, parse_assessments, split_chunks
@@ -249,6 +253,64 @@ class PodcastTests(unittest.TestCase):
             self.assertIn(article.title, html)
             self.assertIn("Podcasts konnten heute nicht ausgewertet werden", html)
             self.assertEqual(set(SeenStore.load(Path(tmp) / "seen.json").items), {article.key})
+
+
+class AudioTests(unittest.TestCase):
+    HOSTS = ["Alex", "Mia"]
+
+    def test_cap_keeps_outro_and_split_respects_word_limit(self):
+        turns = [Turn("Alex", "eins zwei drei"), Turn("Mia", "vier fünf"), Turn("Alex", "sechs sieben acht"), Turn("Mia", "Tschüss")]
+        self.assertEqual([t.text for t in cap_turns(turns, 6)], ["eins zwei drei", "vier fünf", "Tschüss"])
+        self.assertEqual([len(c) for c in split_turns(turns, 5)], [2, 2])
+
+    def test_parse_script_drops_unknown_speakers(self):
+        text = json.dumps({"title": "T", "turns": [{"speaker": "alex", "text": " Hi  there "}, {"speaker": "Bob", "text": "x"}, {"speaker": "Mia", "text": "Hello"}]})
+        title, turns = parse_script(text, self.HOSTS, 100)
+        self.assertEqual((title, turns), ("T", [Turn("Alex", "Hi there"), Turn("Mia", "Hello")]))
+
+    def test_extract_audio_from_steps(self):
+        data = base64.b64encode(b"abc").decode()
+        interaction = {"steps": [{"type": "model_output", "content": [{"type": "audio", "data": data}, {"type": "text", "text": "x"}]}]}
+        self.assertEqual(extract_audio(interaction), b"abc")
+
+    def test_synthesize_falls_back_after_rate_limit_and_joins_chunks(self):
+        cfg = make_config().model_copy(update={"audio": Audio().model_copy(update={"max_words_per_request": 2})})
+        pcm = base64.b64encode(b"\x01\x00" * SAMPLE_RATE).decode()
+        calls: list[str] = []
+
+        class RateLimited(Exception):
+            status_code = 429
+
+        def create(**kwargs):
+            calls.append(kwargs["model"])
+            if kwargs["model"] == cfg.audio.tts_model:
+                raise RateLimited("busy")
+            self.assertEqual([s["speaker"] for s in kwargs["generation_config"]["speech_config"]["speakers"]], self.HOSTS)
+            return {"steps": [{"content": [{"type": "audio", "data": pcm}]}]}
+
+        client = SimpleNamespace(interactions=SimpleNamespace(create=create))
+        turns = [Turn("Alex", "eins zwei"), Turn("Mia", "drei vier")]
+        out = synthesize(turns, cfg, client=client, sleep=lambda s: None)
+        self.assertEqual(calls, [cfg.audio.tts_model, cfg.audio.tts_model, cfg.audio.tts_fallback] * 2)
+        self.assertEqual(len(out), 2 * 2 * SAMPLE_RATE + 2 * int(SAMPLE_RATE * 0.3))
+        mp3 = encode_mp3(out, 48)
+        self.assertGreater(len(mp3), 1000)
+        self.assertEqual(mp3[0], 0xFF)  # MP3-Frame-Sync
+
+    def test_player_is_rendered_with_versioned_file_and_media_csp(self):
+        cfg = make_config()
+        episode = AudioEpisode("briefing-x.mp3", "<b>Titel</b>", 125, (Turn("Alex", "Hallo <i>Welt</i>"),), b"ID3data")
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp)
+            (out / "briefing-alt.mp3").write_bytes(b"old")
+            info = RunInfo(generated_at=NOW, feeds_total=1)
+            render_site(cfg, [], info, out_dir=out, template_dir=ROOT / "templates", static_dir=ROOT / "static", audio=episode)
+            html = (out / "index.html").read_text(encoding="utf-8")
+            self.assertIn('src="briefing-x.mp3"', html)
+            self.assertIn("media-src 'self'", html)
+            self.assertIn("&lt;b&gt;Titel&lt;/b&gt;", html)
+            self.assertIn("Hallo &lt;i&gt;Welt&lt;/i&gt;", html)
+            self.assertEqual(sorted(p.name for p in out.glob("*.mp3")), ["briefing-x.mp3"])
 
 
 class GuardTests(unittest.TestCase):

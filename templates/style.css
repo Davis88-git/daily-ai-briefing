@@ -95,6 +95,20 @@ h2 {
 .points { margin: .5rem 0 0; padding-left: 1.2rem; }
 .points li { margin: .25rem 0; }
 .points li::marker { color: var(--accent); }
+.listen {
+  margin: .5rem 0 .75rem;
+  padding: .9rem 1rem;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--card);
+}
+.listen p { margin: 0; }
+.listen-title { margin-top: .2rem !important; color: var(--muted); font-size: .875rem; }
+.listen audio { display: block; width: 100%; margin: .6rem 0 .3rem; }
+.listen-note { color: var(--muted); font-size: .75rem; }
+.transcript { margin-top: .5rem; font-size: .875rem; }
+.transcript summary { color: var(--accent); cursor: pointer; }
+.transcript p { margin: .4rem 0 0; }
 .empty { margin: 2.5rem 0; color: var(--muted); text-align: center; }
 .footer {
   margin-top: 2rem;

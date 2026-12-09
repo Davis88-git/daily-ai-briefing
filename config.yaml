@@ -173,3 +173,22 @@ podcasts:
       url: "https://changelog.com/practicalai/feed"
     - name: "Dwarkesh Podcast"
       url: "https://api.substack.com/feed/podcast/69345.rss"
+# Hörfassung: Gemini schreibt aus den Meldungen und Podcast-Kernaussagen der Seite einen Dialog für zwei
+# Moderatoren, Gemini-TTS vertont ihn (Free Tier). Optional: scheitert es, erscheint die Seite ohne Player.
+audio:
+  enabled: true
+  language: "en"                   # Sprache der Hörfassung (unabhängig von der Seite)
+  max_minutes: 12                  # Länge richtet sich nach der Themenlage, höchstens so lang
+  words_per_minute: 150            # Umrechnung Minuten <-> Wörter für die Längenvorgabe
+  tts_model: "gemini-3.8-flash-tts"
+  tts_fallback: "gemini-3.8-flash-lite-tts"
+  max_words_per_request: 650       # ~4–5 Min. je TTS-Request (Limit ~11 Min. Ausgabe je Request)
+  time_budget_seconds: 600         # Gesamtzeit für die Vertonung, danach ohne Audio weiter
+  bitrate_kbps: 48                 # MP3 mono; 12 Min. ≈ 4,3 MB
+  hosts:                           # genau zwei; Stimmen siehe ai.google.dev/gemini-api/docs/speech-generation
+    - name: "Alex"
+      voice: "Puck"
+      style: "curious, upbeat news host"
+    - name: "Mia"
+      voice: "Kore"
+      style: "calm, knowledgeable tech analyst"

@@ -12,6 +12,7 @@ from zoneinfo import ZoneInfo
 from jinja2 import Environment, FileSystemLoader, StrictUndefined
 from markupsafe import Markup
 
+from .audio import AudioEpisode
 from .config import Config
 from .feeds import Article, normalize_url
 from .llm import Assessment, EpisodeDigest
@@ -35,6 +36,10 @@ UI = {
         "podcasts": "Aus Podcasts",
         "episodes": ("{n} Podcast-Folge", "{n} Podcast-Folgen"),
         "minutes": "{n} Min.",
+        "listen": "Briefing anhören",
+        "listen_note": "{language} · KI-generierte Stimmen",
+        "language_names": {"de": "Deutsch", "en": "Englisch"},
+        "transcript": "Transkript",
     },
     "en": {
         "weekdays": ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"),
@@ -53,6 +58,10 @@ UI = {
         "podcasts": "From podcasts",
         "episodes": ("{n} podcast episode", "{n} podcast episodes"),
         "minutes": "{n} min",
+        "listen": "Listen to the briefing",
+        "listen_note": "{language} · AI-generated voices",
+        "language_names": {"de": "German", "en": "English"},
+        "transcript": "Transcript",
     },
 }
 
@@ -183,6 +192,21 @@ def _podcast_view(item: PodcastItem, tz: ZoneInfo, lang: str) -> dict:
     }
 
 
+def version_for(generated_at: datetime) -> str:
+    return generated_at.astimezone(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+
+
+def _audio_view(audio: AudioEpisode, lang: str, audio_lang: str) -> dict:
+    minutes = max(1, round(audio.seconds / 60))
+    return {
+        "src": audio.filename,
+        "title": audio.title,
+        "duration": UI[lang]["minutes"].format(n=minutes),
+        "note": UI[lang]["listen_note"].format(language=UI[lang]["language_names"][audio_lang]),
+        "turns": [{"speaker": t.speaker, "text": t.text} for t in audio.turns],
+    }
+
+
 def _manifest(cfg: Config) -> dict:
     # Relative URLs: die Seite liegt als Project Site unter /<repo>/.
     return {
@@ -218,14 +242,15 @@ def render_site(
     template_dir: Path,
     static_dir: Path,
     podcasts: list[PodcastItem] | None = None,
+    audio: AudioEpisode | None = None,
 ) -> str:
-    """Schreibt index.html, version.json, Manifest und Icons nach out_dir. Rückgabe: Version."""
+    """Schreibt index.html, version.json, Manifest, Icons und ggf. MP3 nach out_dir. Rückgabe: Version."""
     podcasts = podcasts or []
     lang = cfg.language
     ui = UI[lang]
     tz = ZoneInfo(cfg.site.timezone)
     generated_utc = info.generated_at.astimezone(timezone.utc)
-    version = generated_utc.strftime("%Y%m%dT%H%M%SZ")
+    version = version_for(generated_utc)
     local_now = generated_utc.astimezone(tz)
 
     groups = []
@@ -259,6 +284,7 @@ def render_site(
         items_line=items_line,
         groups=groups,
         podcasts=[_podcast_view(p, tz, lang) for p in podcasts],
+        audio=_audio_view(audio, lang, cfg.audio.language) if audio else None,
         notes=info.notes,
         empty_text=ui["empty"].format(min=cfg.filter.min_score),
         ai_note=ui["ai_note"].format(models=models) if models else "",
@@ -277,9 +303,15 @@ def render_site(
         "generated_local": local_now.isoformat(timespec="seconds"),
         "items": len(items),
         "podcasts": len(podcasts),
+        "audio_seconds": audio.seconds if audio else 0,
     }
     _write(out_dir / "version.json", json.dumps(version_doc) + "\n")
     _write(out_dir / "manifest.webmanifest", json.dumps(_manifest(cfg), ensure_ascii=False, indent=2) + "\n")
+    for old in out_dir.glob("briefing-*.mp3"):
+        old.unlink()
+    if audio:
+        # Dateiname mit Version: umgeht den 10-Minuten-Cache von GitHub Pages.
+        (out_dir / audio.filename).write_bytes(audio.data)
     for asset in sorted(static_dir.iterdir()):
         if asset.is_file():
             shutil.copy2(asset, out_dir / asset.name)

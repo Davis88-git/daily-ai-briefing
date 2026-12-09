@@ -78,6 +78,39 @@ class Feed(_Strict):
         return value
 
 
+class Host(_Strict):
+    name: str = Field(min_length=1, max_length=30)
+    voice: str = Field(min_length=1)
+    style: str = ""
+
+
+class Audio(_Strict):
+    enabled: bool = True
+    language: Literal["de", "en"] = "en"
+    max_minutes: int = Field(12, ge=2, le=30)
+    words_per_minute: int = Field(150, ge=100, le=220)
+    tts_model: str = "gemini-3.8-flash-tts"
+    tts_fallback: str | None = "gemini-3.8-flash-lite-tts"
+    max_words_per_request: int = Field(650, ge=100, le=1500)
+    request_timeout_seconds: int = Field(180, ge=30, le=600)
+    time_budget_seconds: int = Field(600, ge=60, le=1800)
+    bitrate_kbps: Literal[32, 40, 48, 56, 64, 80, 96] = 48
+    hosts: list[Host] = Field(
+        default_factory=lambda: [
+            Host(name="Alex", voice="Puck", style="curious, upbeat news host"),
+            Host(name="Mia", voice="Kore", style="calm, knowledgeable tech analyst"),
+        ],
+        min_length=2,
+        max_length=2,
+    )
+
+    @model_validator(mode="after")
+    def _distinct_hosts(self) -> Audio:
+        if self.hosts[0].name.casefold() == self.hosts[1].name.casefold():
+            raise ValueError("audio.hosts brauchen zwei verschiedene Namen")
+        return self
+
+
 class Podcasts(_Strict):
     enabled: bool = True
     lookback_hours: int = Field(72, ge=1, le=336)
@@ -102,6 +135,7 @@ class Config(_Strict):
     categories: list[str] = Field(min_length=2)
     feeds: list[Feed] = Field(min_length=1)
     podcasts: Podcasts = Field(default_factory=Podcasts)
+    audio: Audio = Field(default_factory=lambda: Audio(enabled=False))
 
     @field_validator("categories")
     @classmethod

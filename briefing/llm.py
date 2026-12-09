@@ -171,7 +171,8 @@ def make_client(cfg: Config) -> genai.Client:
     if not api_key:
         raise LLMError("GEMINI_API_KEY ist nicht gesetzt (GitHub-Secret bzw. lokale .env)")
     timeout_ms = cfg.models.request_timeout_seconds * 1000
-    return genai.Client(api_key=api_key, http_options=types.HttpOptions(timeout=timeout_ms))
+    # v1beta: auch die Interactions-API (Sprachausgabe) läuft darüber.
+    return genai.Client(api_key=api_key, http_options=types.HttpOptions(timeout=timeout_ms, api_version="v1beta"))
 
 
 def _generation_config(cfg: Config) -> types.GenerateContentConfig:
