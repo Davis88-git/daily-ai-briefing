@@ -1,0 +1,159 @@
+{
+ "version": 1,
+ "candidates": [
+  {
+   "domain": "bloomberg.com",
+   "url": "https://www.bloomberg.com/",
+   "discovered_at": "2026-12-16",
+   "status": "candidate",
+   "status_since": "2026-12-16",
+   "feed_url": null,
+   "name": null,
+   "language": null,
+   "mentions": 3,
+   "sources": {
+    "feeds": 3
+   },
+   "example": "https://www.bloomberg.com/news/articles/2026-12-10/amazon-plans-slew-of-mobile-devices-for-alexa-agent-starting-in-2027",
+   "checks": 1,
+   "checked_at": "2026-12-16",
+   "note": "",
+   "pr": null
+  },
+  {
+   "domain": "cloudflare.com",
+   "url": "https://radar.cloudflare.com/",
+   "discovered_at": "2026-12-16",
+   "status": "candidate",
+   "status_since": "2026-12-16",
+   "feed_url": null,
+   "name": null,
+   "language": null,
+   "mentions": 3,
+   "sources": {
+    "feeds": 3
+   },
+   "example": "https://radar.cloudflare.com/year-in-review/2026",
+   "checks": 1,
+   "checked_at": "2026-12-16",
+   "note": "",
+   "pr": null
+  },
+  {
+   "domain": "meta.com",
+   "url": "https://ai.meta.com/",
+   "discovered_at": "2026-12-16",
+   "status": "candidate",
+   "status_since": "2026-12-16",
+   "feed_url": null,
+   "name": null,
+   "language": null,
+   "mentions": 3,
+   "sources": {
+    "feeds": 3
+   },
+   "example": "https://ai.meta.com/muse/",
+   "checks": 1,
+   "checked_at": "2026-12-16",
+   "note": "",
+   "pr": null
+  },
+  {
+   "domain": "mit.edu",
+   "url": "https://math.mit.edu/",
+   "discovered_at": "2026-12-16",
+   "status": "candidate",
+   "status_since": "2026-12-16",
+   "feed_url": null,
+   "name": null,
+   "language": null,
+   "mentions": 3,
+   "sources": {
+    "feeds": 3
+   },
+   "example": "https://math.mit.edu/~drew/",
+   "checks": 1,
+   "checked_at": "2026-12-16",
+   "note": "",
+   "pr": null
+  },
+  {
+   "domain": "neurips.cc",
+   "url": "https://neurips.cc/",
+   "discovered_at": "2026-12-16",
+   "status": "candidate",
+   "status_since": "2026-12-16",
+   "feed_url": null,
+   "name": null,
+   "language": null,
+   "mentions": 3,
+   "sources": {
+    "feeds": 3
+   },
+   "example": "https://neurips.cc/",
+   "checks": 1,
+   "checked_at": "2026-12-16",
+   "note": "",
+   "pr": null
+  },
+  {
+   "domain": "nytimes.com",
+   "url": "https://www.nytimes.com/",
+   "discovered_at": "2026-12-16",
+   "status": "candidate",
+   "status_since": "2026-12-16",
+   "feed_url": null,
+   "name": null,
+   "language": null,
+   "mentions": 3,
+   "sources": {
+    "feeds": 3
+   },
+   "example": "https://www.nytimes.com/2026/12/16/technology/ai-lawsuit-states-new-mexico.html",
+   "checks": 1,
+   "checked_at": "2026-12-16",
+   "note": "",
+   "pr": null
+  },
+  {
+   "domain": "stanford.edu",
+   "url": "https://me.stanford.edu/",
+   "discovered_at": "2026-12-16",
+   "status": "candidate",
+   "status_since": "2026-12-16",
+   "feed_url": null,
+   "name": null,
+   "language": null,
+   "mentions": 3,
+   "sources": {
+    "feeds": 2,
+    "hackernews": 1
+   },
+   "example": "https://me.stanford.edu/people/thomas-kenny",
+   "checks": 1,
+   "checked_at": "2026-12-16",
+   "note": "",
+   "pr": null
+  },
+  {
+   "domain": "aclanthology.org",
+   "url": "https://aclanthology.org/",
+   "discovered_at": "2026-12-16",
+   "status": "shadow",
+   "status_since": "2026-12-16",
+   "feed_url": "https://aclanthology.org/papers/index.xml",
+   "name": "Paper Index on ACL Anthology",
+   "language": "en",
+   "mentions": 2,
+   "sources": {
+    "feeds": 2
+   },
+   "example": "https://aclanthology.org/2026.aacl-long.207/",
+   "checks": 1,
+   "checked_at": "2026-12-16",
+   "note": "Feed geprüft: 1082 Einträge",
+   "pr": null
+  }
+ ],
+ "stale_suggested": {}
+}
