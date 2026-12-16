@@ -13,22 +13,45 @@ Auslöser: Cron 04:17 UTC (GitHub) und/oder externer Cron (cron-job.org, empfohl
                ─► Wächter: automatische Läufe enden hier, wenn das Briefing von heute schon online ist
                ─► Feeds abrufen (parallel, Timeout, letzte 48 h + 2 h Puffer, max. 20 je Feed)
                ─► nur neue Artikel (data/seen.json, Einträge > 14 Tage werden bereinigt)
+               ─► Quellen-Scout (optional): Feeds im Schattenmodus füllen freie Plätze im Bewertungs-Request
+                  (nie auf der Seite, nie in seen.json; Zählung in data/scout-stats.json)
+               ─► Gedächtnis (optional): offene Themenstränge aus data/archive.json (letzte 45 Tage, max. 40)
                ─► Gemini: 1 Batch-Request (ab 81 Kandidaten 2) → je ID: relevance_score, category, summary
+                  (+ thread_id bzw. new_thread_title: Zuordnung zu einem Themenstrang, im selben Request)
                ─► Podcasts mit Transkript (optional): 1 weiterer Request → je Folge: Score, Zusammenfassung, Kernaussagen
-               ─► Hörfassung (optional): Dialog-Skript (1 Request) → Gemini-TTS mit 2 Stimmen (je ~4–5 Min. 1 Request) → MP3
+               ─► Deep Dive (optional): Strang mit viel Bewegung heute (Auswahl ohne KI) → Skript aus Timeline +
+                  heutigen Meldungen (1 Request) → Gemini-TTS (höchstens max_tts_requests) → MP3
+               ─► Hörfassung (optional): Dialog-Skript inkl. Vorgeschichte der Stränge und Verweis auf den Deep Dive
+                  (1 Request) → Gemini-TTS mit 2 Stimmen (je ~4–5 Min. 1 Request) → MP3
+                  (Volltext, optional: Auszüge der Top-N Artikel fließen als Kontext in beide Skripte – kein Request)
+               ─► Wochenrückblick (optional, am Stichtag, 1×/Kalenderwoche): Stränge + Meldungen der letzten 7 Tage aus
+                  data/archive.json → 1 Request → Themen, Entwicklungslinien, Takeaways (data/weekly.json)
                ─► Merge per ID: Titel, URL, Quelle, Zeitpunkt 1:1 aus dem Feed – nie vom LLM
-               ─► dist/: index.html (Inline-CSS/JS), version.json, Manifest, Icons
-               ─► Commit data/seen.json [skip ci] ─► Deploy auf GitHub Pages
+               ─► dist/: index.html (Inline-CSS/JS), version.json, Manifest, Icons, podcast.xml,
+                  MP3s + Transkripte aller Folgen der letzten 60 Tage (aus dem Release „episodes“),
+                  ohne LLM aus data/*.json: archiv/ (Tagesseiten + Suche), thema/, woche/, status.html
+               ─► neue Folgen ans Release „episodes“, abgelaufene löschen
+               ─► Commit data/seen.json, archive.json, episodes.json, scout-stats.json, weekly.json, metrics.json
+                  [skip ci] ─► Deploy auf GitHub Pages
+Wöchentlich, getrennt: scout-sources.yml sucht neue Quellen und schlägt bewährte per Pull Request vor (siehe Quellen-Scout)
 ```
 
 | Pfad | Zweck |
 |---|---|
-| `config.yaml` | Feeds, Interessen, Ausschlüsse, Kategorien, Mindest-Score, Sprache, Modelle, Limits |
-| `briefing/` | Python-Paket (`python -m briefing`): `feeds.py` (ETL), `podcasts.py` (Podcast-Transkripte), `seen.py` (Dedupe), `llm.py` (Gemini), `audio.py` (Hörfassung), `render.py` (HTML), `guard.py` (Wächter gegen Doppelläufe) |
-| `templates/` | Jinja2-Template, CSS und Update-Check-Script (werden inline eingebettet, CSP per Hash) |
+| `config.yaml` | Feeds, Interessen, Ausschlüsse, Kategorien, Mindest-Score, Sprache, Modelle, Limits, Quellen-Scout |
+| `briefing/` | Python-Paket (`python -m briefing`): `feeds.py` (ETL inkl. HTML-Listing-Adapter), `podcasts.py` (Podcast-Transkripte), `seen.py` (Dedupe), `archive.py` (Gedächtnis/Themenstränge), `llm.py` (Gemini), `audio.py` (Hörfassung), `deepdive.py` (Deep Dive: Auswahl, Skript, Vertonung), `episodes.py` (Episodenarchiv), `podcast_feed.py` (RSS), `render.py` (HTML), `pages.py` (Archiv-, Themen-, Wochen- und Statusseiten, Suchindex), `weekly.py` (Wochenrückblick), `quality.py` (Volltext-Auszüge, Primärquelle), `metrics.py` (Betriebskennzahlen), `guard.py` (Wächter gegen Doppelläufe), `scout.py` (Quellen-Scout, `python -m briefing.scout`) |
+| `templates/` | Jinja2-Templates (Hauptseite, `page.html.j2` als Basis der Zusatzseiten), CSS und Scripts (Update-Check, Suche, Feedback; werden inline eingebettet, CSP per Hash) |
 | `static/` | App-Icons (SVG + PNG), erzeugt mit `tools/make_icons.py` |
 | `data/seen.json` | Bereits verarbeitete Artikel; wird nach jedem erfolgreichen Lauf committet |
-| `.github/workflows/daily-briefing.yml` | Zeitplan, Build, Commit, Deploy |
+| `data/archive.json` | Gedächtnis: Meldungen der Seite je Tag und Themenstränge mit Timeline; wird wie `seen.json` committet |
+| `data/episodes.json` | Episodenindex: alle veröffentlichten Folgen (Briefing/Deep Dive) und Deep-Dive-Cooldowns; wird wie `seen.json` committet |
+| `data/scout.json` | Quellen-Scout: Kandidaten mit Status (`candidate`/`shadow`/`proposed`/`accepted`/`rejected`); nur der Scout-Workflow schreibt |
+| `data/scout-stats.json` | Statistik je Tag für Feeds im Schattenmodus (Artikel, Treffer) und letzter Treffer je Feed; nur der Hauptlauf schreibt |
+| `data/weekly.json` | Gespeicherte Wochenrückblicke (eine Zeile je Kalenderwoche, `retention_weeks`); nur der Hauptlauf schreibt |
+| `data/metrics.json` | Betriebskennzahlen je Lauf (rollierend `metrics.retention_days`, eine Zeile je Lauf); nur der Hauptlauf schreibt |
+| Release `episodes` | Dauerhafte Ablage der MP3s und Transkripte (Release-Assets, vom Workflow verwaltet) |
+| `.github/workflows/daily-briefing.yml` | Zeitplan, Build, Episoden sichern, Commit, Deploy |
+| `.github/workflows/scout-sources.yml` | Optional, wöchentlich: neue Quellen suchen, prüfen, per Pull Request vorschlagen |
 | `tests/` | Unit-Tests (stdlib `unittest`) |
 
 ## Einrichtung (einmalig)
@@ -40,7 +63,10 @@ Auslöser: Cron 04:17 UTC (GitHub) und/oder externer Cron (cron-job.org, empfohl
 2. **Repository:** öffentlich (Public) anlegen, ohne README/.gitignore/Lizenz (z. B. `daily-ai-briefing`).
 3. **Secret:** Settings → Secrets and variables → Actions → **New repository secret** → `GEMINI_API_KEY`.
 4. **Pages:** Settings → Pages → Build and deployment → Source: **GitHub Actions**.
-5. **Rechte:** Settings → Actions → General → Workflow permissions → **Read and write permissions**.
+5. **Rechte:** Settings → Actions → General → Workflow permissions → **Read and write permissions**
+   (Commit der `data/*.json` und Release-Assets der Podcast-Folgen). Für Vorschläge des Quellen-Scouts zusätzlich
+   **Allow GitHub Actions to create and approve pull requests** aktivieren (sonst bleiben fällige Vorschläge im
+   Schattenmodus und erscheinen nur als Warnung).
 6. **Code pushen** (im Projektordner; noreply-Adresse unter GitHub → Settings → Emails):
 
    ```powershell
@@ -68,11 +94,22 @@ uv pip install --python .venv\Scripts\python.exe -r requirements.txt
 ```
 
 - **Echter Lauf lokal:** `.env.example` nach `.env` kopieren, Key eintragen (`.env` ist gitignored), dann
-  `.venv\Scripts\python -m briefing`. Achtung: schreibt `data/seen.json` fort – ggf. danach
-  `git checkout data/seen.json`, damit der nächste Cron-Lauf dieselben Artikel noch sieht.
+  `.venv\Scripts\python -m briefing`. Achtung: schreibt `data/seen.json`, `data/archive.json`,
+  `data/episodes.json`, `data/scout-stats.json`, `data/weekly.json` und `data/metrics.json` fort – ggf. danach
+  `git checkout data/` (bzw. neue Dateien löschen), damit der nächste Cron-Lauf dieselben Artikel noch sieht.
 - **Vorschau:** `.venv\Scripts\python -m http.server 8000` → <http://localhost:8000/dist/>
 - **Icons neu erzeugen** (Pillow nur hierfür): `uv run --with pillow python tools/make_icons.py`
-- Optionen: `--config`, `--seen`, `--out`, `-v` (siehe `python -m briefing --help`).
+- Optionen: `--config`, `--seen`, `--archive`, `--episodes`, `--scout`, `--scout-stats`, `--weekly`, `--metrics`,
+  `--out`, `--weekly-now`, `-v` (siehe `python -m briefing --help`). `--dry-run` ruft weder Gemini noch TTS auf
+  (Platzhalter-Folgen mit 3 s Stille, auch für Deep Dive und Wochenrückblick) und schreibt nichts nach `data/`;
+  Archiv-, Wochen- und Statusseiten entstehen trotzdem in `--out`. `--weekly-now` erzeugt den Wochenrückblick bis
+  heute sofort (auch außerhalb des Stichtags; im echten Lauf 1 Request) – zum Ausprobieren:
+  `.venv\Scripts\python -m briefing --dry-run --weekly-now`.
+- **Quellen-Scout lokal:** `.venv\Scripts\python -m briefing.scout --dry-run` (echte Abrufe von Feeds, Hacker News
+  usw., aber ohne GitHub/Gemini und ohne Schreiben von `data/scout.json`); Optionen `--scout`, `--scout-stats`,
+  `--archive`, `--no-discover`.
+- **Podcast-Feed lokal:** nur mit `site.base_url` oder Umgebungsvariable `SITE_BASE_URL`, z. B.
+  `$env:SITE_BASE_URL = "http://localhost:8000/dist/"`; sonst entfällt `podcast.xml`.
 
 ## Konfiguration
 
@@ -86,7 +123,12 @@ Alles Fachliche steht in `config.yaml` und wird beim Laden validiert (Tippfehler
   Die letzte ist die Auffangkategorie.
 - **Feeds:** `name`, `url`, optional `enabled: false` und `max_items`. Schwerpunkt sind unabhängige Medien
   (international und deutschsprachig), Herstellerblogs ergänzen; optionale, geprüfte Feeds stehen deaktiviert
-  in der Datei.
+  in der Datei. `type: html` (statt Standard `rss`) liest eine News-Übersichtsseite ohne Feed: Einträge sind
+  `<article>`/`<li>`-Blöcke mit `<time>` und verlinkter Überschrift; Titel, Link, Datum und Anreißer stammen aus dem
+  Markup, nur Links der eigenen Website zählen. Ohne Uhrzeit gilt 00:00 UTC. Erkennt der Adapter gar nichts mehr
+  (Relaunch), erscheint die Quelle als „nicht erreichbar“ statt still zu verstummen. Genutzt für Anthropic; Mistral
+  hat inzwischen RSS, für Meta AI gibt es weder Feed noch stabiles Markup (Ersatz: „Engineering at Meta“,
+  Details in den Kommentaren in `config.yaml`).
 - **Zeitfenster:** `filter.lookback_hours` (48) – dank `seen.json` erscheint nichts doppelt; nach einem
   ausgefallenen Tag werden verpasste Artikel nachgeholt.
 - **Podcasts:** Abschnitt `podcasts` – nur Feeds, die Transkripte per `<podcast:transcript>` mitliefern
@@ -96,11 +138,149 @@ Alles Fachliche steht in `config.yaml` und wird beim Laden validiert (Tippfehler
   Abschalten: `podcasts.enabled: false`. Ob ein Podcast Transkripte liefert: im Feed nach `podcast:transcript` suchen.
 - **Hörfassung:** Abschnitt `audio` – Gemini schreibt aus genau den Meldungen und Podcast-Kernaussagen der Seite
   einen Dialog für zwei Moderatoren (`hosts`, Stimmen aus der Gemini-TTS-Liste), `gemini-3.8-flash-tts` vertont
-  ihn (Free Tier). Länge nach Themenlage, höchstens `max_minutes`; Sprache `audio.language` (unabhängig von der
-  Seite). Auf der Seite oben als Player mit aufklappbarem Transkript; die Seite lädt nicht neu, solange das Audio
-  läuft. Scheitert die Vertonung, erscheint die Seite ohne Player. Abschalten: `audio.enabled: false`.
+  ihn (Free Tier). Länge nach Themenlage, höchstens `audio.briefing.max_minutes` (Standard 8); Sprache
+  `audio.language` (unabhängig von der Seite, gilt auch für den Podcast-Feed). Gibt es heute einen Deep Dive,
+  verweist das Briefing beim betreffenden Thema mit einem Satz darauf – nur wenn der Deep Dive tatsächlich
+  erzeugt wurde (er entsteht deshalb vor dem Briefing). Auf der Seite oben als Player mit aufklappbarem
+  Transkript; die Seite lädt nicht neu, solange eine Folge läuft. Scheitert die Vertonung, erscheint die Seite
+  ohne Player. Abschalten: `audio.enabled: false`.
+- **Deep Dive:** Abschnitt `deepdive` – ausführliche Zusatzfolge (`min_minutes`–`max_minutes`, Standard 12–20)
+  zu höchstens `max_per_day` Themensträngen. Auswahl deterministisch: Der Strang hat heute mindestens
+  `min_items_today` Meldungen **oder** eine Meldung mit Score ≥ `min_max_score` (Wendepunkt), insgesamt
+  mindestens `min_timeline_entries` Meldungen (Vorgeschichte aus `archive.json`) und wurde nicht innerhalb von
+  `cooldown_days` schon vertont (vermerkt in `data/episodes.json`, `deepdive_log`). Vorrang: mehr Meldungen heute,
+  dann Score-Summe, Max-Score, Länge der Timeline. Gemini erhält Strang-Titel, die komplette gespeicherte
+  Timeline (Datum, Quelle, Titel, Kernaussage) und die heutigen Meldungen mit Zusammenfassung – Artikel-Volltext
+  nur als Auszug, wenn `quality.fulltext_top_n` > 0 – und baut daraus Hintergrund, Chronologie, Einordnung und offene Fragen, ohne etwas zu
+  ergänzen. Vertonung mit eigenem Zeitbudget `time_budget_seconds` (1200) und höchstens `max_tts_requests` (8)
+  TTS-Requests inkl. Wiederholungen. Scheitert etwas, entfällt nur der Deep Dive (Warnung + Hinweis auf der
+  Seite); Briefing und Seite erscheinen trotzdem. Braucht `audio`, `archive` und `episodes`.
+  Abschalten: `deepdive.enabled: false` (nur das Briefing wie bisher).
+- **Episodenarchiv & Podcast-Feed:** Abschnitt `episodes` – `data/episodes.json` führt alle Folgen (ID, Art
+  `briefing`/`deepdive`/`weekly`, Titel, Datum, Strang, Datei, Bytes, Sekunden, Beschreibung, Transkript-Kurzfassung).
+  Die MP3s und Transkripte (`.txt`) liegen dauerhaft als Assets am GitHub-Release `episodes`; der Workflow legt
+  sie vor jedem Lauf zurück nach `dist/`, lädt neue hoch und löscht abgelaufene. Aufbewahrung `retention_days`
+  (60), Größenlimit `max_total_mb` (300; älteste zuerst; Pages erlaubt max. 1 GB). Bei ~3 MB Briefing + ~7 MB
+  Deep Dive je Tag greift meist das Größenlimit (~30–60 Tage). `dist/podcast.xml` (RSS 2.0 + iTunes-Tags,
+  `podcast:transcript`) enthält Briefing, Deep Dives („Deep Dive: …“) und ggf. Wochenrückblicke, Enclosures mit absoluter URL aus
+  `site.base_url` bzw. der Pages-URL. Abschalten: `episodes.enabled: false` (nur die heutige MP3, kein Feed).
+
+  *Warum Release-Assets?* Pages-Deploys ersetzen die Seite komplett; die Dateien müssen also außerhalb von
+  `dist/` überleben. Ein Branch mit MP3s würde die Git-Historie mit jeder Folge dauerhaft vergrößern (Löschen
+  gibt nichts frei), Actions-Cache und -Artefakte laufen ab bzw. werden verdrängt, das Nachladen von der
+  Live-Seite verliert Folgen nach einem einzigen fehlerhaften Deploy. Release-Assets sind dauerhaft, löschbar,
+  ohne externen Dienst und mit dem vorhandenen `contents: write` verwaltbar; ausgeliefert wird trotzdem von
+  Pages (gleiche Herkunft – CSP `media-src 'self'` bleibt, Feed-URLs bleiben stabil). Ohne lesbaren Index löscht
+  der Workflow nichts; fehlen beim Wiederherstellen Dateien, fehlen sie nur in diesem Deploy im Feed.
+- **Gedächtnis:** Abschnitt `archive` – `data/archive.json` speichert je Tag die Meldungen der Seite (Titel, URL,
+  Quelle, Score, Kategorie, gekürzte Zusammenfassung, Strang) und Themenstränge (`threads`: stabile ID aus dem
+  Titel, Titel, erstes/letztes Datum, kurzer Stand, Timeline mit Datum/Titel/URL/Quelle). Im Bewertungs-Request
+  sieht Gemini die offenen Stränge (`history_days`, höchstens `max_threads_in_prompt`) und ordnet relevante
+  Meldungen per `thread_id` zu oder schlägt einen neuen Strang vor; unbekannte IDs werden verworfen. Der
+  Strang-Stand ist deterministisch der erste Satz der neuesten Zusammenfassung. Die Hörfassung erhält für
+  Stränge mit Vorgeschichte bis zu 3 frühere Meldungen (Datum, Tage zurück, Kernaussage) und stellt Rückbezüge
+  her, ohne darüber hinaus etwas zu ergänzen. Auf der Seite: „Teil von: … · seit … · n Meldungen“ ab zwei
+  Meldungen je Strang. Bereinigung nach `retention_days`; Timeline je Strang höchstens `max_timeline_entries`.
+  Podcast-Folgen werden (noch) keinen Strängen zugeordnet. Fehler im Archiv sind nur Warnungen (Lauf ohne
+  Historie). Größe: ca. 10–20 KB je Tag (eine Zeile je Meldung bzw. Strang). Abschalten: `archive.enabled: false`
+  (Verhalten wie ohne Archiv).
+- **Archiv & Suche:** Abschnitt `pages` (braucht `archive`) – ohne LLM bei jedem Lauf neu aus `archive.json`
+  (`dist/` ist flüchtig): `archiv/<YYYY-MM-DD>.html` je Tag (Meldungen nach Kategorie, Links nur `http(s)`),
+  `archiv/index.html` mit Tagen, Wochenrückblicken, Themensträngen und Volltextsuche, `thema/<id>.html` mit der
+  Timeline je Strang (ab 2 Meldungen, höchstens `max_topic_pages`). Die Suche ist ein eigenes Inline-Script (CSP-Hash,
+  keine Fremd-Skripte), lädt `search-index.json` (gleiche Herkunft, neueste `max_index_items` Meldungen, Zusammenfassung
+  auf `summary_chars` gekürzt; `<`/`>`/`&` als Unicode-Escape) und setzt Treffer nur per `textContent`. Größe:
+  Index ~0,3 KB je Meldung, Seiten je ~10 KB (Inline-CSS). Hauptseite: Link „🗂 Archiv & Suche“; die Strang-Zeile
+  „Teil von …“ verlinkt auf die Themenseite. Abschalten: `pages.enabled: false` (bzw. `search`/`topic_pages`).
+- **Wochenrückblick:** Abschnitt `weekly` (braucht `archive`) – am Stichtag `weekday` (Standard Sonntag) genau
+  1 Gemini-Request mit den Strängen (inkl. Vorgeschichte aus der Timeline, höchstens `max_threads`) und weiteren
+  Top-Meldungen (`max_items`) der 7 Tage bis zum Stichtag: Einleitung, 3–6 Themen der Woche, Entwicklungslinien
+  (nur aus den gelieferten Timeline-Daten, keine erfundenen Wendungen) und 3–5 Takeaways für `audience`. Gemini
+  liefert nur Referenz-IDs und Texte; Titel, Links und Daten setzt der Code aus dem Archiv ein, unbekannte IDs
+  werden verworfen. Gespeichert in `data/weekly.json` (`retention_weeks`), Seite `woche/<YYYY-Www>.html`, Link auf der
+  Hauptseite. **Robust gegen Doppelläufe:** steht die Kalenderwoche schon in `weekly.json`, gibt es keinen weiteren
+  Request; scheitert er, wird nichts gespeichert und der nächste Lauf bis `catch_up_days` nach dem Stichtag holt ihn
+  nach. Manuell: „Run workflow“ mit Haken *weekly* bzw. `--weekly-now` (Rückblick bis heute; ein vorgezogener
+  Rückblick wird am Stichtag einmal vervollständigt). Optional als Podcast-Folge (`weekly.audio: true`, Art
+  `weekly`, eigenes Zeitbudget und TTS-Limit; braucht `audio` und `episodes`). Abschalten: `weekly.enabled: false`.
+- **Themen-Cluster:** `cluster.enabled` (braucht `archive`) – Meldungen desselben Strangs am selben Tag erscheinen als
+  eine Karte („n Quellen berichten“), alle Quellenlinks und Zusammenfassungen bleiben in der Karte erhalten.
+- **Qualität:** Abschnitt `quality` – `primary_badge` kennzeichnet Herstellerseiten/Primärquellen deterministisch
+  über `primary_domains` (Domain oder Subdomain, keine Suffix-Tricks wie `notopenai.com`). `fulltext_top_n` > 0 lädt
+  für die N bestbewerteten Meldungen die Artikelseite über denselben SSRF-geschützten Abruf wie der Quellen-Scout
+  (öffentliche IPs, Port 80/443, Weiterleitungen je Hop geprüft, Größenlimit `fulltext_max_kb`), extrahiert den
+  Artikeltext (Absätze in `<article>`/`<main>`, ohne Navigation/Skripte) und gibt höchstens `fulltext_chars` Zeichen
+  als markierte Daten an die Skripte von Briefing und Deep Dive. *Entscheidung:* nicht an die Bewertung – dort
+  entstehen Ranking und Zusammenfassung in einem Request vor der Auswahl; Volltext für die Top-N bräuchte einen
+  zweiten. Die Skripte sind ohnehin je ein Request, der Auszug kostet dort nur Tokens. Braucht `audio`.
+- **Feedback:** Abschnitt `feedback` – 👍/👎 je Meldung (auch innerhalb eines Clusters), gespeichert nur im Browser
+  (`localStorage`, höchstens 300 Einträge). „Feedback exportieren“ lädt eine JSON-Datei herunter, „Als GitHub-Issue
+  vorbereiten“ öffnet ein vorbefülltes Issue (Label `feedback`) im eigenen Repo (`repo` oder aus der Pages-URL) –
+  abgeschickt wird es erst dort per Klick. Die Seite selbst sendet nichts.
+- **Betriebsübersicht:** Abschnitt `metrics` – `data/metrics.json` speichert je erfolgreichem Lauf kompakt
+  Zeitpunkt, Text- und TTS-Requests (inkl. Wiederholungen), Modelle, Quellen, ausgefallene Feeds, Kandidaten,
+  Bewertete, Meldungen, Audio-Sekunden und Folgen-Bytes (rollierend `retention_days`, höchstens 6 Läufe je Tag).
+  `status.html` zeigt Warnungen, Sparklines (Inline-SVG, keine Bibliothek) und die letzten Läufe. Warnung (Step-Summary
+  und Annotation), wenn ein Feed an `feed_outage_days` Lauftagen in Folge ausfällt oder die Requests des Tages
+  `warn_ratio` von `max_requests_per_day` bzw. `max_tts_requests_per_day` erreichen (Limits selbst aus AI Studio
+  übernehmen; gezählt wird je Kalendertag in `site.timezone`, Google setzt die Quote um Mitternacht Pacific Time
+  zurück). Abgebrochene Läufe (Exit ≠ 0) werden nicht erfasst – dort fehlt ohnehin der Commit.
 - **Modelle:** `models.primary` / `models.fallback`, Retry-Verhalten, optional `thinking_level`.
 - **Volumen:** bis `max_articles_per_request` (80) genau 1 Request, darüber 2; harte Grenze `max_candidates` (160).
+
+## Quellen-Scout
+
+Neue Quellen werden nie ungeprüft aufgenommen (Spam, Prompt-Injection): Der Scout findet und misst Kandidaten,
+aufgenommen wird ein Feed erst durch den Merge eines Pull Requests. Abschnitt `scout` in `config.yaml`;
+`scout.enabled: false` = Hauptlauf exakt wie ohne Scout (kein Abruf, kein Prompt-Zusatz, keine Datei).
+
+```text
+scout-sources.yml (montags + „Run workflow“, unabhängig vom Briefing)
+  ─► Status abgleichen: PR gemergt → accepted, PR ohne Merge geschlossen → rejected, Feed in config.yaml → accepted
+  ─► Schattenmodus auswerten: nach shadow_days mit ≥ min_items Artikeln und Trefferquote ≥ min_hit_rate → PR
+     (Branch scout/<domain>, Feed-Block mit Kommentar in config.yaml) → proposed; zu niedrige Quote → rejected
+  ─► Entdecken: zitierte Domains aus data/archive.json (lookback_days) und aus Links in Feed-Anreißern (je Feed
+     einmal gezählt), Hacker News (Algolia-API, ab hn_min_points), optional HF Daily Papers, Reddit, Gemini mit
+     Google-Suche (grounding) → nur Domains/URLs, ≥ min_mentions, ohne bekannte und blocked_domains → candidate
+  ─► Feed-Autodiscovery: <link rel="alternate" type="application/rss+xml|atom+xml">, sonst /feed, /rss.xml,
+     /atom.xml, /feed.xml, /rss, /index.xml; Prüfung: parsebar, ≥ min_feed_entries, neuester Eintrag ≤ max_feed_age_days,
+     Sprache in languages (Feed-/Seitenangabe, sonst Stoppwort-Heuristik) → bis max_shadow_feeds in den Schattenmodus
+  ─► Aufräumvorschlag: aktive Feeds ohne Treffer seit stale_feed_days → ein Issue (nie automatisch deaktiviert)
+  ─► Commit data/scout.json
+
+Hauptlauf (täglich)
+  ─► Feeds mit Status shadow werden mitgeholt; ihre neuen Artikel füllen nur freie Plätze im ohnehin anstehenden
+     Bewertungs-Request (höchstens max_shadow_articles_per_run, nie ein zusätzlicher Request, ohne reguläre
+     Kandidaten gar keine) und sind im Prompt als "trial" markiert (zählen nicht beim Dubletten-Abwerten)
+  ─► nie auf der Seite, nie im Archiv, nie in seen.json; Zählung je Tag (Artikel, Treffer mit Score ≥ min_score)
+     in data/scout-stats.json, bereits gezählte Artikel werden dort vermerkt
+```
+
+- **Zwei Dateien, zwei Schreiber:** `data/scout.json` schreibt nur der Scout, `data/scout-stats.json` nur der
+  Hauptlauf. So kollidieren die Commits beider Workflows nie (gemeinsame Concurrency-Gruppe würde wartende
+  Briefing-Läufe abbrechen). Eine unlesbare Datei wird nicht überschrieben (Scout: Exit 1; Hauptlauf: Warnung,
+  Lauf ohne Schattenmodus).
+- **Freigabe:** PR prüfen (Website, Seriosität, Paywall) und **mergen** – ab dem nächsten Briefing ist der Feed
+  regulär dabei. Der Kommentar über dem Eintrag nennt Domain, Artikelzahl, Treffer, Quote und Datum.
+- **Ablehnen:** den PR **ohne Merge schließen** – der nächste Scout-Lauf setzt den Kandidaten auf `rejected`.
+  Alternativ (auch für Kandidaten ohne PR) in `data/scout.json` bei der Domain `"status": "rejected"` eintragen und
+  committen. Abgelehnte Domains werden nie erneut entdeckt oder vorgeschlagen. Kandidaten ohne gültigen Feed werden
+  alle 28 Tage erneut geprüft und nach 3 Fehlversuchen abgelehnt; ohne genügend Artikel nach 3 × `shadow_days` ebenfalls.
+- **Idempotenz:** je Domain genau ein Branch `scout/<domain>`; existiert dazu schon ein PR (offen, gemergt oder
+  geschlossen), wird kein zweiter erstellt – auch wenn der Commit von `scout.json` einmal verloren ging.
+  Aufräum-Issues erscheinen je Feed höchstens alle 90 Tage und nicht, solange ein offenes Scout-Issue den Feed nennt.
+- **Rechte:** der Workflow braucht `contents: write` (Commit, Branch), `pull-requests: write` (PR) und
+  `issues: write` (Aufräumvorschlag) sowie die Einstellung aus Einrichtung Schritt 5. PRs werden über die
+  Contents-API erzeugt (kein lokaler Branch-Wechsel); von `GITHUB_TOKEN` erzeugte PRs starten keine Workflows.
+- **Kosten:** ohne `grounding` kein einziger zusätzlicher Gemini-Request; mit `grounding: true` genau einer je
+  Scout-Lauf (Secret `GEMINI_API_KEY`). Hacker News, HF und Reddit brauchen keinen Key.
+- **Quellen-Erreichbarkeit (Stand 16.12.2026):** Hacker News Algolia (`hn.algolia.com/api/v1/search`) und
+  Hugging Face (`huggingface.co/api/daily_papers`) liefern JSON ohne Key; HF bringt fast nur Projektseiten auf
+  github.io (gesperrt), daher standardmäßig aus. Reddit-RSS antwortete mit 404/429 (blockt Rechenzentrums-IPs);
+  Fehler werden toleriert und nur als Warnung gemeldet.
+- **Warum nicht als reguläre Trendquellen?** Hacker News geht als normaler (deaktivierter) Feed über hnrss.org
+  (Drittanbieter, zeitweise 502; Anreißer nur Punkte). HF Daily Papers (~50 Paper/Tag, nur JSON) würde den
+  Kandidatenrahmen fluten, Reddit ist aus GitHub Actions nicht zuverlässig erreichbar – beides bleibt beim Scout.
 
 ## Betrieb
 
@@ -112,10 +292,16 @@ Alles Fachliche steht in `config.yaml` und wird beim Laden validiert (Tippfehler
   Der tägliche `seen.json`-Commit hält das Repo normalerweise aktiv; falls doch deaktiviert:
   Actions → Workflow → **Enable workflow**.
 - **Fehlschläge:** GitHub schickt bei fehlgeschlagenen Läufen eine E-Mail. Die Seite vom Vortag bleibt online.
+- **Wochenrückblick:** entsteht im normalen Tageslauf am Stichtag (bzw. bis `catch_up_days` danach), kein eigener
+  Workflow und kein eigener Zeitplan. Mehrere Auslöser am selben Tag sind unkritisch (Wächter + `weekly.json`).
+  Manuell: „Run workflow“ → Haken *weekly*.
+- **Betriebsübersicht:** `…/status.html`; Warnungen zu Feed-Ausfällen in Folge und knapper Quote stehen zusätzlich
+  in der Step-Summary des Laufs. Optionale Teile (Wochenrückblick, Archivseiten, Status, Volltext) scheitern nur
+  mit Warnung; die Hauptseite verlinkt nur, was erzeugt wurde.
 
 | Exit-Code | Bedeutung | Folge |
 |---|---|---|
-| 0 | Erfolg (auch: keine neuen Artikel → Hinweis-Seite, kein API-Aufruf) | Commit `seen.json` + Deploy |
+| 0 | Erfolg (auch: keine neuen Artikel → Hinweis-Seite, kein API-Aufruf) | Episoden sichern + Commit `data/*.json` + Deploy |
 | 1 | Konfigurationsfehler oder unerwarteter Fehler | kein Commit, kein Deploy |
 | 2 | Alle Feeds fehlgeschlagen (einzelne Ausfälle sind nur Warnungen) | kein Commit, kein Deploy |
 | 3 | Gemini gescheitert (Key fehlt/ungültig, nach Retries + Fallback-Modell) | kein Commit, kein Deploy |
@@ -127,6 +313,10 @@ Alles Fachliche steht in `config.yaml` und wird beim Laden validiert (Tippfehler
 - `HTTP 503 UNAVAILABLE … high demand` – Gemini überlastet (trifft Free Tier zuerst). Nach Retries auf beiden
   Modellen bricht der Lauf ab; ein zweiter Termin beim externen Auslöser (z. B. 07:00) holt das Briefing nach.
 - `HTTP 404 NOT_FOUND` beim Modell – Modell-ID in `config.yaml` prüfen (Fallback greift automatisch).
+- Deep Dive fehlt („konnte heute nicht erzeugt werden“) – meist TTS-Limit (429) oder Zeitbudget; Briefing und
+  Seite sind davon nicht betroffen. Bei häufigem Auftreten `deepdive.max_minutes` senken.
+- Warnung „Upload fehlgeschlagen“ / „Podcast-Folgen konnten nicht wiederhergestellt werden“ – Release
+  `episodes` bzw. Workflow-Rechte (Schritt 5) prüfen; die Seite erscheint trotzdem.
 - `HTTP 400 API key not valid` – Secret `GEMINI_API_KEY` neu setzen.
 - `Get Pages site failed` – Pages-Quelle steht nicht auf **GitHub Actions** (Einrichtung Schritt 4).
 - Push des `seen.json`-Commits abgelehnt – Workflow-Rechte auf **Read and write** setzen (Schritt 5).
@@ -185,9 +375,23 @@ Die App öffnet im Vollbild. Beim Öffnen oder Zurückkehren prüft ein kleines 
 einmalig neu, wenn ein neuerer Stand veröffentlicht wurde (umgeht den 10-Minuten-Cache von GitHub Pages).
 Links öffnen im In-App-Browser; „Fertig“ führt zurück zum Briefing.
 
+## Podcast abonnieren
+
+Unter den Playern steht „Podcast abonnieren“ mit der Feed-URL
+<https://davis88-git.github.io/daily-ai-briefing/podcast.xml>.
+In der Podcast-App „Podcast per URL hinzufügen“ wählen (Apple Podcasts: Mediathek → … → *Sendung per URL
+folgen*; Pocket Casts, AntennaPod, Overcast: *Add by URL*) und die URL einfügen. Der Feed enthält Briefing und
+Deep Dives (mit `weekly.audio: true` auch Wochenrückblicke); er ist mit `itunes:block` für Verzeichnisse gesperrt und nur per URL abonnierbar.
+
 ## Kosten, Sicherheit & Datenschutz
 
 - 0 €: GitHub Actions/Pages sind für öffentliche Repos kostenlos, Gemini läuft im Free Tier ohne Billing.
+- **Free Tier und Audio:** Die TTS-Modelle haben niedrige Free-Tier-Limits (Requests pro Minute und pro Tag,
+  siehe AI Studio → Rate limits). Je Lauf: Briefing ≈ 2 TTS-Requests, Deep Dive ≈ 4–5 (höchstens
+  `deepdive.max_tts_requests` inkl. Wiederholungen), dazu je 1 Text-Request für die Skripte. Manuelle
+  Zusatzläufe verbrauchen dasselbe Kontingent; bei 429 entfällt zuerst der Deep Dive bzw. die Hörfassung.
+  Der Wochenrückblick kostet 1 Text-Request pro Woche (mit `weekly.audio` zusätzlich höchstens
+  `weekly.max_tts_requests`); Archiv, Suche, Cluster, Primärquelle, Feedback, Volltext und Status kommen ohne Request aus.
 - **Nutzungsbedingungen:** Laut [Gemini-API-Bedingungen](https://ai.google.dev/gemini-api/terms) gilt:
   „You may use only Paid Services when making API Clients available to users in the European Economic Area,
   Switzerland, or the United Kingdom.“ Ob eine statische Seite mit KI-Zusammenfassungen für Leser im EWR darunter
@@ -203,3 +407,31 @@ Links öffnen im In-App-Browser; „Fertig“ führt zurück zum Briefing.
   schlimmstenfalls könnte jemand damit zusätzliche Läufe auslösen. Bei Verdacht in GitHub widerrufen.
 - LLM-Ausgaben gelten als nicht vertrauenswürdig: Jinja2-Autoescaping, nur `http(s)`-Links aus dem Feed,
   Content-Security-Policy mit Hashes, Feed-Texte im Prompt als Daten markiert.
+- **Quellen-Scout:** Abrufe neuer Quellen nur über `http(s)` auf Port 80/443, ohne Zugangsdaten in der URL; jede
+  DNS-Antwort muss eine öffentliche Adresse sein (keine privaten, Loopback-, Link-Local- oder Metadaten-Adressen,
+  auch nicht als IPv4-mapped IPv6), Weiterleitungen höchstens 3 und je Hop erneut geprüft, Timeout aus
+  `fetch.timeout_seconds`, Größenlimit 5 MB. Auch Schatten-Feeds im Hauptlauf laufen über diesen Abruf.
+  Restrisiko: DNS-Rebinding zwischen Prüfung und Verbindung. Aus fremden Inhalten (Feeds, HN, Reddit, Gemini)
+  werden nur URLs/Domains übernommen; Feed-Titel nur bereinigt und gekürzt als Name. Inhalte gehen nur als markierte
+  Daten in den bestehenden Bewertungs-Request; Titel, Links und Daten kommen immer aus dem Feed, nie vom LLM.
+- **Feedback & localStorage:** 👍/👎 liegen ausschließlich im Browser des Lesers (`localStorage`, Schlüssel
+  `briefing-feedback`: Artikel-ID, Bewertung, Titel, Quelle, Kategorie, Datum). Die Seite überträgt nichts; Export und
+  Issue-Link wirken erst nach Klick, das Issue ist öffentlich (öffentliches Repo) und wird erst auf GitHub abgeschickt.
+  „Löschen“ bzw. Browserdaten löschen entfernt alles. Keine Cookies, kein Tracking.
+- **Volltext-Abruf:** nur für die Top-N Meldungen (`quality.fulltext_top_n`), über den SSRF-geschützten Abruf
+  (wie beim Quellen-Scout) mit Größenlimit; der Auszug geht als markierte Daten in den ohnehin stattfindenden
+  Skript-Request, erscheint nie auf der Seite und wird nicht gespeichert.
+- **Zusatzseiten:** Archiv-, Themen-, Wochen- und Statusseiten haben dieselbe CSP (`script-src 'none'` bzw. nur der
+  Hash des Such-Scripts), alle Texte laufen durch Autoescaping, Links nur `http(s)`.
+
+## Bewusst nicht gebaut
+
+- **Auswertung des Feedbacks im Workflow** (`data/feedback.json` aus Issues, sanfte Präferenzen im
+  Bewertungs-Prompt): nicht klein genug – bräuchte Issue-Rechte im Hauptworkflow, Parsing fremder Issue-Texte
+  (Prompt-Injection) und Regeln gegen Manipulation. Mögliche Erweiterung: eigener Workflow, der nur Issues mit Label
+  `feedback` vom Repo-Owner liest, je Quelle/Kategorie zählt und eine kleine Zusammenfassung committet.
+- **Volltext in der Bewertung** (zweiter Request) und Volltext für alle Meldungen (Laufzeit, Fairness gegenüber
+  Seiten mit Paywall/Bot-Schutz).
+- **Serverseitige Suche** oder Such-Bibliotheken: die Suche bleibt eine einfache Teilwortsuche im Browser.
+- **Metriken abgebrochener Läufe** (Exit ≠ 0): ohne Commit nicht persistierbar; dafür gibt es die Actions-E-Mail.
+- **Eigener Workflow für den Wochenrückblick:** er läuft im Tageslauf mit (kein zweiter Commit-Pfad, keine Konflikte).

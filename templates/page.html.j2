@@ -1,0 +1,41 @@
+{% set css %}{% include "style.css" %}{% endset %}
+{% set js %}{% if script %}{% include script %}{% endif %}{% endset %}
+<!doctype html>
+<html lang="{{ lang }}">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src {{ css|csp_hash }}; script-src {% if script %}{{ js|csp_hash }}{% else %}'none'{% endif %}; connect-src 'self'; img-src 'self'; media-src 'self'; base-uri 'none'; form-action 'none'">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<meta name="robots" content="noindex, nofollow">
+<meta name="referrer" content="no-referrer">
+<title>{{ title }} · {{ site.title }}</title>
+<link rel="icon" href="{{ root }}icon.svg" type="image/svg+xml">
+<style>{{ css }}</style>
+</head>
+<body class="page">
+<header class="masthead wrap">
+  <p class="kicker"><a href="{{ root or './' }}">{{ ui.back }}</a>{% if archive_href is defined and archive_href %} · <a href="{{ archive_href }}">{{ ui.archive }}</a>{% endif %}</p>
+  <h1>{{ heading }}</h1>
+{% if subtitle %}
+  <p class="meta">{{ subtitle }}</p>
+{% endif %}
+</header>
+<main class="wrap">
+{% block content %}{% endblock %}
+{% if (prev is defined and prev) or (next is defined and next) %}
+  <nav class="pager">
+    <span>{% if prev is defined and prev %}<a href="{{ prev.href }}">← {{ prev.label }}</a>{% endif %}</span>
+    <span>{% if next is defined and next %}<a href="{{ next.href }}">{{ next.label }} →</a>{% endif %}</span>
+  </nav>
+{% endif %}
+</main>
+<footer class="footer wrap">
+{% block footer %}{% endblock %}
+  <p>{{ stamp }}</p>
+</footer>
+{% if script %}
+<script>{{ js }}</script>
+{% endif %}
+</body>
+</html>

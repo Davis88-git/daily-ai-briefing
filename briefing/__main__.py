@@ -1,4 +1,5 @@
-"""CLI: python -m briefing [--dry-run] [--config PFAD] [--seen PFAD] [--out PFAD] [-v]"""
+"""CLI: python -m briefing [--dry-run] [--config PFAD] [--seen PFAD] [--archive PFAD] [--episodes PFAD]
+[--scout PFAD] [--scout-stats PFAD] [--weekly PFAD] [--metrics PFAD] [--weekly-now] [--out PFAD] [-v]"""
 
 from __future__ import annotations
 
@@ -6,16 +7,31 @@ import argparse
 import logging
 import os
 import sys
-from datetime import datetime, timezone
+from dataclasses import replace
+from datetime import date, datetime, timezone
 from pathlib import Path
+from typing import Any
+from zoneinfo import ZoneInfo
 
-from .audio import make_episode, mock_episode
-from .config import ConfigError, load_config
+from .archive import ArchiveStore
+from .audio import AudioEpisode, DeepDiveRef, make_episode, mock_episode
+from .config import Config, ConfigError, load_config
+from .deepdive import DeepDivePlan, make_deepdive, mock_deepdive, select_deepdives
+from .episodes import EpisodeIndex, entry_for, write_transcript
 from .feeds import fetch_all, select_candidates
-from .llm import LLMError, assess, digest_podcasts, make_client, mock_assess, mock_digest
+from .llm import USAGE, LLMError, assess, digest_podcasts, make_client, mock_assess, mock_digest
+from .metrics import MetricsStore, run_entry, warnings_for
+from .pages import issue_url, nav_links, render_archive, render_status, render_weekly
+from .podcast_feed import FEED_FILE, build_feed, resolve_base_url
 from .podcasts import fetch_shows, load_transcripts, select_episodes
+from .quality import fetch_fulltexts
 from .render import RunInfo, build_items, build_podcast_items, drop_covered, render_site, version_for
+from .scout import ScoutStats, ScoutStore, safe_download, select_shadow, shadow_budget
 from .seen import SeenStore
+from .weekly import (
+    WeeklyStore, build_material, due_week, finish_review, make_weekly, make_weekly_audio, mock_weekly,
+    mock_weekly_audio, week_id, week_label,
+)
 
 ROOT = Path(__file__).resolve().parent.parent
 EXIT_OK = 0
@@ -60,24 +76,162 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
     )
     parser.add_argument("--config", type=Path, default=ROOT / "config.yaml")
     parser.add_argument("--seen", type=Path, default=ROOT / "data" / "seen.json")
+    parser.add_argument("--archive", type=Path, default=ROOT / "data" / "archive.json")
+    parser.add_argument("--episodes", type=Path, default=ROOT / "data" / "episodes.json")
+    parser.add_argument("--scout", type=Path, default=ROOT / "data" / "scout.json", help="nur lesend: Feeds im Schattenmodus")
+    parser.add_argument("--scout-stats", type=Path, default=ROOT / "data" / "scout-stats.json")
+    parser.add_argument("--weekly", type=Path, default=ROOT / "data" / "weekly.json", help="gespeicherte Wochenrückblicke")
+    parser.add_argument("--metrics", type=Path, default=ROOT / "data" / "metrics.json", help="Betriebskennzahlen je Lauf")
     parser.add_argument("--out", type=Path, default=ROOT / "dist")
     parser.add_argument(
-        "--dry-run", action="store_true", help="ohne Gemini (Platzhalter-Bewertung); seen.json bleibt unverändert"
+        "--dry-run", action="store_true",
+        help="ohne Gemini/TTS (Platzhalter); schreibt nichts nach data/ (seen, archive, episodes, scout-stats, "
+             "weekly, metrics bleiben unverändert)",
+    )
+    parser.add_argument(
+        "--weekly-now", action="store_true",
+        help="Wochenrückblick bis heute jetzt (neu) erzeugen, auch außerhalb des Stichtags (1 Gemini-Request)",
     )
     parser.add_argument("-v", "--verbose", action="store_true")
     return parser.parse_args(argv)
 
 
+def archive_failed(action: str, exc: Exception) -> None:
+    # Optionaler Teil: der Lauf geht ohne Historie weiter.
+    log.warning("Archiv %s fehlgeschlagen, weiter ohne Historie: %s", action, exc, exc_info=True)
+    annotate("warning", f"Archiv {action} fehlgeschlagen: {exc}"[:500])
+
+
+def episodes_failed(action: str, exc: Exception) -> None:
+    # Optionaler Teil: Seite und Briefing erscheinen, nur Episodenarchiv/Feed fehlen in diesem Lauf.
+    log.warning("Episodenarchiv %s fehlgeschlagen: %s", action, exc, exc_info=True)
+    annotate("warning", f"Episodenarchiv {action} fehlgeschlagen: {exc}"[:500])
+
+
+def scout_failed(action: str, exc: Exception) -> None:
+    # Optionaler Teil: der Lauf geht ohne Schattenmodus weiter, nichts wird überschrieben.
+    log.warning("Scout %s fehlgeschlagen: %s", action, exc, exc_info=True)
+    annotate("warning", f"Scout {action} fehlgeschlagen: {exc}"[:500])
+
+
+def part_failed(part: str, action: str, exc: Exception) -> None:
+    # Optionale Teile aus Phase 4 (Wochenrückblick, Seiten, Kennzahlen, Volltext): Warnung, der Lauf geht weiter.
+    log.warning("%s %s fehlgeschlagen: %s", part, action, exc, exc_info=not isinstance(exc, LLMError))
+    annotate("warning", f"{part} {action} fehlgeschlagen: {exc}"[:500])
+
+
+def weekly_step(
+    args: argparse.Namespace, cfg: Config, archive: ArchiveStore, store: WeeklyStore, today: date, now: datetime,
+    client: Any, models: list[str], with_audio: bool,
+) -> tuple[AudioEpisode | None, dict | None, str]:
+    """Fälliger Rückblick in 1 Request (nie doppelt je Kalenderwoche). Rückgabe: Folge, Rückblick, Zeile für die Summary."""
+    force = bool(getattr(args, "weekly_now", False))
+    end = due_week(today, cfg.weekly, force)
+    if end is None:
+        return None, None, "nicht fällig"
+    week = week_id(end)
+    existing = store.weeks.get(week)
+    # Ein vorgezogener (--weekly-now) Rückblick wird am Stichtag einmal vervollständigt, sonst nie erneut angefragt.
+    if existing and existing["end"] >= end.isoformat() and not force:
+        log.info("Wochenrückblick %s liegt schon vor – kein Request", week)
+        return None, None, f"{week} vorhanden"
+    material = build_material(archive, end, cfg)
+    if not material.threads and not material.items:
+        log.info("Wochenrückblick %s: keine Meldungen im Archiv – entfällt", week)
+        return None, None, f"{week}: keine Meldungen"
+    if args.dry_run:
+        raw, model = mock_weekly(material, cfg), "Dry-Run"
+    else:
+        raw, model = make_weekly(material, cfg, client=client)
+        models.append(model)
+    review = finish_review(raw, material, now, model)
+    audio = None
+    if with_audio and raw.get("script"):
+        title, turns = raw["script"]
+        try:
+            if args.dry_run:
+                audio = mock_weekly_audio(title, turns, cfg, version_for(now))
+            else:
+                audio = make_weekly_audio(title, turns, cfg, version_for(now), client=client)
+                models.append(cfg.audio.tts_model)
+            review["episode"] = audio.filename
+        except Exception as exc:
+            part_failed("Wochenrückblick-Audio", "erzeugen", exc)
+    store.put(review)
+    log.info("Wochenrückblick %s: %d Themen, %d Entwicklungslinien, %d Takeaways%s", week, len(review["themes"]),
+             len(review["developments"]), len(review["takeaways"]), ", mit Audio" if audio else "")
+    return audio, review, f"{week} neu ({len(review['themes'])} Themen{', Audio' if audio else ''})"
+
+
+DESCRIPTIONS = {
+    "de": ("Heute: ", "Deep Dive: {story} – {n} Meldungen seit {since}. Hintergrund, Chronologie, Einordnung und offene Fragen."),
+    "en": ("Today: ", "Deep dive: {story} – {n} stories since {since}. Background, timeline, analysis and open questions."),
+}
+
+
+def describe_briefing(items: list, podcast_items: list, lang: str) -> str:
+    titles = [i.title for i in items[:5]] or [p.title for p in podcast_items[:3]]
+    return DESCRIPTIONS[lang][0] + " · ".join(titles) if titles else ""
+
+
+def describe_deepdive(plan: DeepDivePlan, lang: str) -> str:
+    since = plan.timeline[0].date if plan.timeline else ""
+    return DESCRIPTIONS[lang][1].format(story=plan.story, n=len(plan.timeline), since=since)
+
+
+def describe_weekly(review: dict, lang: str) -> str:
+    head = ("Wochenrückblick " if lang == "de" else "Weekly review ") + week_label(review["week"], lang)
+    return head + ": " + " · ".join(t["title"] for t in review["themes"][:5])
+
+
 def run(args: argparse.Namespace) -> int:
     cfg = load_config(args.config)
     now = datetime.now(timezone.utc)
+    USAGE.clear()
     client = None if args.dry_run else make_client(cfg)
 
     seen = SeenStore.load(args.seen)
     pruned = seen.prune(now, cfg.filter.seen_retention_days)
 
+    today = now.astimezone(ZoneInfo(cfg.site.timezone)).date()
+    archive, open_threads = None, None
+    if cfg.archive.enabled:
+        try:
+            archive = ArchiveStore.load(args.archive)
+            threads_pruned, days_pruned = archive.prune(today, cfg.archive.retention_days)
+            open_threads = archive.prompt_threads(today, cfg.archive)
+            log.info("Archiv: %d Stränge (%d offen im Prompt), -%d Stränge / -%d Tage bereinigt",
+                     len(archive.threads), len(open_threads), threads_pruned, days_pruned)
+        except Exception as exc:
+            archive_failed("laden", exc)
+            archive, open_threads = None, None
+
+    episode_index = None
+    if cfg.episodes.enabled:
+        try:
+            episode_index = EpisodeIndex.load(args.episodes)
+            log.info("Episodenarchiv: %d Folge(n), %.1f MB", len(episode_index.episodes), episode_index.total_bytes() / 1e6)
+        except Exception as exc:
+            # Unlesbarer Index wird nicht überschrieben (sonst gingen alle Folgen verloren).
+            episodes_failed("laden", exc)
+
+    # Unlesbare Dateien werden nicht überschrieben (load wirft); der Teil entfällt dann in diesem Lauf.
+    weekly_store = None
+    if cfg.weekly.enabled:
+        try:
+            weekly_store = WeeklyStore.load(args.weekly)
+        except Exception as exc:
+            part_failed("Wochenrückblick", "laden", exc)
+    metrics_store = None
+    if cfg.metrics.enabled:
+        try:
+            metrics_store = MetricsStore.load(args.metrics)
+        except Exception as exc:
+            part_failed("Kennzahlen", "laden", exc)
+
     results = fetch_all(cfg, now)
     failed = [f"{r.name} ({r.error})" for r in results if not r.ok]
+    failed_names = [r.name for r in results if not r.ok]
     for result in results:
         if result.ok:
             log.info("Feed ok: %s – %d Artikel im Zeitfenster", result.name, len(result.articles))
@@ -94,13 +248,37 @@ def run(args: argparse.Namespace) -> int:
     candidates = select_candidates(results, seen.keys(), cfg)
     log.info("%d Artikel im Zeitfenster, davon %d neue Kandidaten", in_window, len(candidates))
 
+    # Schattenmodus: Probe-Feeds im selben Bewertungs-Request, nie auf der Seite, nie in seen.json.
+    scout_stats, shadow, feed_of = None, [], {}
+    if cfg.scout.enabled:
+        try:
+            shadow_feeds, _ = ScoutStore.load(args.scout).shadow_feeds(cfg)
+            scout_stats = ScoutStats.load(args.scout_stats)
+            budget = shadow_budget(len(candidates), cfg)
+            if shadow_feeds and budget:
+                shadow_results = fetch_all(cfg, now, feeds=shadow_feeds, download=safe_download)
+                for result in shadow_results:
+                    log.info("Schatten-Feed %s: %s", result.name,
+                             f"{len(result.articles)} Artikel im Zeitfenster" if result.ok else result.error)
+                exclude = seen.keys() | {c.key for c in candidates} | scout_stats.seen_keys()
+                shadow = select_shadow(shadow_results, exclude, budget, cfg)
+                for result in shadow_results:
+                    for article in result.articles:
+                        feed_of.setdefault(article.key, result.feed.url)
+            log.info("Scout: %d Schatten-Feed(s), %d Artikel mitbewertet (Platz: %d)", len(shadow_feeds), len(shadow), budget)
+        except Exception as exc:
+            scout_failed("laden", exc)
+            scout_stats, shadow, feed_of = None, [], {}
+    trial = frozenset(a.key for a in shadow)
+
     models: list[str] = []
     if not candidates:
         assessments = {}
     elif args.dry_run:
-        assessments = mock_assess(candidates, cfg)
+        assessments = mock_assess(candidates + shadow, cfg, open_threads)
     else:
-        assessments, models = assess(candidates, cfg, client=client)
+        assessments, models = assess(candidates + shadow, cfg, client=client, threads=open_threads, trial_keys=trial)
+    checked = sum(1 for key in assessments if key not in trial)
 
     podcast_items, digested, notes, shows_total = [], {}, [], 0
     if cfg.podcasts.enabled_feeds:
@@ -111,11 +289,12 @@ def run(args: argparse.Namespace) -> int:
                 log.info("Podcast ok: %s – %d Folge(n) mit Transkript im Zeitfenster", show.name, len(show.episodes))
             else:
                 failed.append(f"{show.name} ({show.error})")
+                failed_names.append(show.name)
                 log.warning("Podcast-Feed fehlgeschlagen: %s – %s", show.name, show.error)
                 annotate("warning", f"Podcast-Feed fehlgeschlagen: {show.name} – {show.error}")
-        episodes = select_episodes(shows, seen.keys(), cfg)
-        loaded = load_transcripts(episodes, cfg)
-        log.info("%d neue Podcast-Folge(n), %d Transkript(e) geladen", len(episodes), len(loaded))
+        new_episodes = select_episodes(shows, seen.keys(), cfg)
+        loaded = load_transcripts(new_episodes, cfg)
+        log.info("%d neue Podcast-Folge(n), %d Transkript(e) geladen", len(new_episodes), len(loaded))
         if loaded and args.dry_run:
             digested = mock_digest(loaded, cfg)
         elif loaded:
@@ -131,13 +310,63 @@ def run(args: argparse.Namespace) -> int:
 
     items = drop_covered(build_items(candidates, assessments, cfg), podcast_items)
 
+    history, badges = [], {}
+    if archive is not None:
+        try:
+            # Nur im Speicher; gespeichert wird erst nach erfolgreichem Rendering.
+            items = archive.record(items, assessments, today, cfg.archive)
+            history = archive.history(items, today, cfg.archive.history_days)
+            badges = archive.badges(items)
+            log.info("Archiv: %d Meldung(en) mit Strang, %d Strang/Stränge mit Vorgeschichte",
+                     sum(1 for i in items if i.thread_id), len(history))
+        except Exception as exc:
+            archive_failed("fortschreiben", exc)
+            archive, history, badges = None, [], {}
+
+    # Volltext nur als Kontext für die Skripte (kein zusätzlicher Request, siehe quality.py).
+    fulltexts = 0
+    if cfg.quality.fulltext_top_n and cfg.audio.enabled and items:
+        try:
+            texts = fetch_fulltexts(items, cfg, safe_download)
+            items = [replace(i, context=texts[i.key]) if i.key in texts else i for i in items]
+            fulltexts = len(texts)
+            log.info("Volltext: %d von %d Auszügen geladen", fulltexts, min(len(items), cfg.quality.fulltext_top_n))
+        except Exception as exc:
+            part_failed("Volltext", "laden", exc)
+
+    # Deep Dives vor dem Briefing: es verweist nur auf tatsächlich erzeugte Folgen.
+    deepdives: list[tuple[DeepDivePlan, AudioEpisode]] = []
+    if cfg.deepdive.enabled and archive is not None and episode_index is not None and items:
+        try:
+            plans = select_deepdives(items, archive, episode_index.deepdive_log, cfg, today)
+        except Exception as exc:
+            log.warning("Deep-Dive-Auswahl fehlgeschlagen: %s", exc, exc_info=True)
+            plans = []
+        log.info("Deep Dive: %s", ", ".join(p.thread_id for p in plans) or "kein Strang erfüllt die Kriterien")
+        for plan in plans:
+            if args.dry_run:
+                deepdives.append((plan, mock_deepdive(plan, cfg, version_for(now))))
+                continue
+            try:
+                episode, dd_models = make_deepdive(plan, cfg, version_for(now), client=client)
+                deepdives.append((plan, episode))
+                models.extend(dd_models)
+            except Exception as exc:
+                # Optionaler Teil: Briefing und Seite erscheinen trotzdem.
+                log.warning("Deep Dive übersprungen (%s): %s", plan.thread_id, exc, exc_info=not isinstance(exc, LLMError))
+                annotate("warning", f"Deep Dive übersprungen ({plan.thread_id}): {exc}"[:500])
+                notes.append(f"🔎 Der Deep Dive zu „{plan.story}“ konnte heute nicht erzeugt werden.")
+    refs = [DeepDiveRef(plan.thread_id, plan.story) for plan, _ in deepdives]
+
     audio = None
     if cfg.audio.enabled and (items or podcast_items):
         if args.dry_run:
-            audio = mock_episode(items, podcast_items, cfg, version_for(now))
+            audio = mock_episode(items, podcast_items, cfg, version_for(now), history, refs)
         else:
             try:
-                audio, audio_models = make_episode(items, podcast_items, cfg, version_for(now), client=client)
+                audio, audio_models = make_episode(
+                    items, podcast_items, cfg, version_for(now), client=client, history=history, deep_dives=refs
+                )
                 models.extend(audio_models)
             except Exception as exc:
                 # Optionaler Teil: die Seite erscheint auch ohne Hörfassung.
@@ -145,20 +374,139 @@ def run(args: argparse.Namespace) -> int:
                 annotate("warning", f"Audio übersprungen: {exc}"[:500])
                 notes.append("🎧 Die Hörfassung konnte heute nicht erzeugt werden.")
 
+    weekly_audio, weekly_review, weekly_line = None, None, "–"
+    if weekly_store is not None:
+        if archive is None:
+            weekly_line = "ohne Archiv übersprungen"
+        else:
+            try:
+                weekly_audio, weekly_review, weekly_line = weekly_step(
+                    args, cfg, archive, weekly_store, today, now, client, models,
+                    with_audio=cfg.weekly.audio and episode_index is not None,
+                )
+            except Exception as exc:
+                # Optionaler Teil: nichts gespeichert, der nächste fällige Lauf (catch_up_days) versucht es erneut.
+                part_failed("Wochenrückblick", "erzeugen", exc)
+                weekly_line = "fehlgeschlagen"
+        weekly_store.prune(today, cfg.weekly.retention_weeks)
+
+    published = ([(audio, describe_briefing(items, podcast_items, cfg.audio.language))] if audio else []) + [
+        (episode, describe_deepdive(plan, cfg.audio.language)) for plan, episode in deepdives
+    ]
+    if weekly_audio is not None and weekly_review is not None:
+        published.append((weekly_audio, describe_weekly(weekly_review, cfg.audio.language)))
+    today_files = {name for e, _ in published for name in (e.filename, e.filename.removesuffix(".mp3") + ".txt")}
+    keep_files: set[str] = set()
+    feed_url, feed_xml = None, None
+    if episode_index is not None:
+        try:
+            for episode, description in published:
+                episode_index.add(entry_for(episode, today, now, description))
+            for plan, _ in deepdives:
+                episode_index.note_deepdive(plan.thread_id, today)
+            removed = episode_index.prune(
+                today, cfg.episodes.retention_days, cfg.episodes.max_total_mb * 1_000_000,
+                cfg.deepdive.cooldown_days if cfg.deepdive.enabled else 0,
+            )
+            keep_files = episode_index.files()
+            available = [e for e in episode_index.episodes if e.file in today_files or (args.out / e.file).is_file()]
+            missing = len(episode_index.episodes) - len(available)
+            log.info("Episodenarchiv: %d Folge(n) (%.1f MB), -%d bereinigt, %d Datei(en) fehlen",
+                     len(episode_index.episodes), episode_index.total_bytes() / 1e6, len(removed), missing)
+            if missing:
+                annotate("warning", f"Episodenarchiv: {missing} MP3-Datei(en) fehlen in {args.out} – nicht im Feed")
+            base_url = resolve_base_url(cfg)
+            if base_url:
+                feed_entries = [
+                    e if not e.transcript_file or e.transcript_file in today_files or (args.out / e.transcript_file).is_file()
+                    else replace(e, transcript_file="")
+                    for e in available
+                ]
+                feed_xml = build_feed(cfg, feed_entries, base_url, now)
+                feed_url = base_url + FEED_FILE
+            else:
+                log.info("Kein site.base_url/SITE_BASE_URL – %s entfällt", FEED_FILE)
+        except Exception as exc:
+            episodes_failed("fortschreiben", exc)
+            episode_index, keep_files, feed_url, feed_xml = None, set(), None, None
+
     info = RunInfo(
         generated_at=now,
         feeds_total=len(results) + shows_total,
         feeds_failed=failed,
-        checked=len(assessments),
+        checked=checked,
         models=models,
         dry_run=args.dry_run,
         notes=notes,
     )
+
+    warnings: list[str] = []
+    if metrics_store is not None:
+        try:
+            metrics_store.add(run_entry(
+                now=now, today=today, requests=USAGE["text"], tts_requests=USAGE["tts"], models=models,
+                feeds=info.feeds_total, failed_feeds=failed_names, candidates=len(candidates), checked=checked,
+                items=len(items), tts_seconds=sum(e.seconds for e, _ in published),
+                episode_bytes=sum(len(e.data) for e, _ in published), dry_run=args.dry_run,
+            ))
+            metrics_store.prune(today, cfg.metrics.retention_days)
+            warnings = warnings_for(metrics_store.runs, today, cfg.metrics)
+        except Exception as exc:
+            part_failed("Kennzahlen", "erfassen", exc)
+            metrics_store = None
+    for warning in warnings:
+        log.warning("Betrieb: %s", warning)
+        annotate("warning", warning)
+
+    # Zusatzseiten vor index.html: verlinkt wird nur, was tatsächlich erzeugt wurde.
+    template_dir = ROOT / "templates"
+    weeks = sorted(weekly_store.weeks.values(), key=lambda w: w["week"], reverse=True) if weekly_store else []
+    topics: set[str] = set()
+    archive_ok = status_ok = False
+    latest_week = None
+    if cfg.pages.enabled and archive is not None:
+        try:
+            topics = render_archive(cfg, archive, out_dir=args.out, template_dir=template_dir, now=now, weeks=weeks)
+            archive_ok = True
+        except Exception as exc:
+            part_failed("Archivseiten", "erzeugen", exc)
+            topics = set()
+    if weekly_store is not None and weeks:
+        try:
+            on_disk = {name for name in keep_files if (args.out / name).is_file()}
+            render_weekly(cfg, weeks, out_dir=args.out, template_dir=template_dir, now=now,
+                          available=on_disk | today_files, topics=topics)
+            latest_week = weeks[0]["week"]
+        except Exception as exc:
+            part_failed("Wochenrückblick-Seiten", "erzeugen", exc)
+    if metrics_store is not None and cfg.metrics.status_page:
+        try:
+            render_status(cfg, metrics_store.runs, warnings, out_dir=args.out, template_dir=template_dir, now=now)
+            status_ok = True
+        except Exception as exc:
+            part_failed("Statusseite", "erzeugen", exc)
+
     version = render_site(
-        cfg, items, info, out_dir=args.out, template_dir=ROOT / "templates", static_dir=ROOT / "static",
+        cfg, items, info, out_dir=args.out, template_dir=template_dir, static_dir=ROOT / "static",
         podcasts=podcast_items,
         audio=audio,
+        threads=badges,
+        deepdives=[episode for _, episode in deepdives],
+        keep_files=keep_files,
+        feed_url=feed_url,
+        links=nav_links(cfg, archive=archive_ok, week=latest_week, status=status_ok),
+        topic_ids=topics,
+        feedback_issue_url=issue_url(cfg) if cfg.feedback.enabled else None,
+        weekly_audio=weekly_audio,
     )
+    if episode_index is not None:
+        for episode, _ in published:
+            write_transcript(args.out, episode)
+    feed_path = args.out / FEED_FILE
+    if feed_xml is not None:
+        feed_path.write_bytes(feed_xml)
+    elif feed_path.exists():
+        feed_path.unlink()
     log.info(
         "Seite erzeugt: %s (Version %s, %d Meldungen, %d Podcast-Folgen)",
         args.out / "index.html", version, len(items), len(podcast_items),
@@ -166,13 +514,53 @@ def run(args: argparse.Namespace) -> int:
 
     added = 0
     if args.dry_run:
-        log.info("Dry-Run: seen.json bleibt unverändert")
+        log.info("Dry-Run: nichts nach data/ geschrieben (seen, archive, episodes, scout-stats, weekly, metrics)")
     else:
         # Erst nach erfolgreicher Bewertung und Rendering fortschreiben.
         added = seen.add((c.key for c in candidates if c.key in assessments), now)
         added += seen.add(digested, now)
         seen.save()
         log.info("seen.json: +%d neu, -%d bereinigt, %d gesamt", added, pruned, len(seen.items))
+        if archive is not None:
+            try:
+                archive.save()
+                log.info("archive.json: %d Stränge, %d Tage", len(archive.threads), len(archive.days))
+            except Exception as exc:
+                archive_failed("speichern", exc)
+        if episode_index is not None:
+            try:
+                episode_index.save()
+                log.info("episodes.json: %d Folge(n)", len(episode_index.episodes))
+            except Exception as exc:
+                episodes_failed("speichern", exc)
+        if scout_stats is not None:
+            try:
+                regular_feed: dict[str, str] = {}
+                for result in results:
+                    for article in result.articles:
+                        regular_feed.setdefault(article.key, result.feed.url)
+                scout_stats.record(
+                    today, cfg, [(c, regular_feed[c.key]) for c in candidates if c.key in regular_feed],
+                    [(a, feed_of[a.key]) for a in shadow], assessments,
+                )
+                scout_stats.prune(today, cfg.filter.seen_retention_days)
+                scout_stats.save()
+                log.info("scout-stats.json: %d Schatten-Feed(s), %d Feed(s) beobachtet",
+                         len(scout_stats.shadow), len(scout_stats.feeds))
+            except Exception as exc:
+                scout_failed("speichern", exc)
+        if weekly_store is not None:
+            try:
+                weekly_store.save()
+                log.info("weekly.json: %d Rückblick(e)", len(weekly_store.weeks))
+            except Exception as exc:
+                part_failed("Wochenrückblick", "speichern", exc)
+        if metrics_store is not None:
+            try:
+                metrics_store.save()
+                log.info("metrics.json: %d Lauf/Läufe", len(metrics_store.runs))
+            except Exception as exc:
+                part_failed("Kennzahlen", "speichern", exc)
 
     summary = [
         f"### {cfg.site.title} – Version {version}",
@@ -182,15 +570,37 @@ def run(args: argparse.Namespace) -> int:
         f"| Quellen erreichbar | {info.feeds_total - len(failed)}/{info.feeds_total} |",
         f"| Artikel im Zeitfenster | {in_window} |",
         f"| Neue Kandidaten | {len(candidates)} |",
-        f"| Bewertet | {len(assessments)} |",
+        f"| Bewertet | {checked} |",
         f"| Auf der Seite (Score ≥ {cfg.filter.min_score}) | {len(items)} |",
         f"| Podcast-Folgen ausgewertet / auf der Seite | {len(digested)} / {len(podcast_items)} |",
         f"| Hörfassung | {f'{audio.seconds // 60}:{audio.seconds % 60:02d} min, {len(audio.data) / 1e6:.1f} MB' if audio else '–'} |",
+        f"| Deep Dive(s) | {', '.join(f'{e.seconds // 60}:{e.seconds % 60:02d} min {p.story}' for p, e in deepdives) or '–'} |",
         f"| Modell(e) | {', '.join(dict.fromkeys(models)) or ('Dry-Run' if args.dry_run else '–')} |",
         f"| seen.json | +{added} / −{pruned} |",
     ]
+    if cfg.archive.enabled:
+        archive_line = f"{len(archive.threads)} Stränge, {len(history)} mit Vorgeschichte" if archive else "–"
+        summary.append(f"| Archiv | {archive_line} |")
+    if cfg.episodes.enabled:
+        episodes_line = (f"{len(episode_index.episodes)} Folgen, {episode_index.total_bytes() / 1e6:.0f} MB"
+                         f"{', Feed ' + feed_url if feed_url else ''}") if episode_index else "–"
+        summary.append(f"| Episodenarchiv | {episodes_line} |")
+    if cfg.scout.enabled:
+        hits = sum(1 for a in shadow if (v := assessments.get(a.key)) and v.relevance_score >= cfg.filter.min_score)
+        summary.append(f"| Scout (Schattenmodus) | {len(shadow)} Artikel mitbewertet, {hits} Treffer |")
+    if cfg.weekly.enabled:
+        summary.append(f"| Wochenrückblick | {weekly_line} |")
+    if cfg.pages.enabled:
+        pages_line = f"{len(archive.days)} Tage, {len(topics)} Themenseiten" if archive_ok and archive else "–"
+        summary.append(f"| Archivseiten | {pages_line} |")
+    if cfg.quality.fulltext_top_n:
+        summary.append(f"| Volltext-Auszüge | {fulltexts} |")
+    if cfg.metrics.enabled:
+        summary.append(f"| Requests (Text / TTS, inkl. Wiederholungen) | {USAGE['text']} / {USAGE['tts']} |")
     if failed:
         summary += ["", "**Nicht erreichbar:** " + ", ".join(failed)]
+    if warnings:
+        summary += ["", "**Warnungen:**"] + [f"- ⚠️ {w}" for w in warnings]
     write_step_summary(summary)
     return EXIT_OK
 

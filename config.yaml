@@ -6,6 +6,9 @@ site:
   short_name: "KI-Briefing"        # Name unter dem Homescreen-Icon (kurz halten)
   description: "Kuratierte KI-News des Tages"
   timezone: "Europe/Berlin"        # für angezeigte Uhrzeiten; der Cron im Workflow läuft in UTC
+  # Absolute Adresse der Seite für den Podcast-Feed (podcast.xml). null = Pages-URL aus dem Workflow
+  # (Env SITE_BASE_URL); lokal ohne beides entfällt der Feed.
+  base_url: null
 
 # Sprache der Zusammenfassungen und der Oberfläche: de | en
 # Bei "en" auch die Kategorien unten übersetzen.
@@ -74,11 +77,21 @@ categories:
   - "Automotive & Robotik"
   - "Sonstiges"
 
-# RSS/Atom-Feeds. Optional je Feed: name (sonst Feed-Titel), enabled (Standard true), max_items.
+# RSS/Atom-Feeds. Optional je Feed: name (sonst Feed-Titel), enabled (Standard true), max_items,
+# type (rss = Standard; html = News-Übersichtsseite ohne Feed: Titel, Link und Datum aus <article>/<li> mit <time>,
+# nur Links der eigenen Website; erkennt der Adapter nichts mehr, erscheint der Feed als „nicht erreichbar“).
 # Schwerpunkt unabhängige Medien; Herstellerblogs nur als Ergänzung (Google, Anthropic, Meta & Co. sollen
-# über die Berichterstattung gleich gewichtet erscheinen – Anthropic, Meta, Mistral bieten keinen Feed an).
-# Alle URLs geprüft am 07.12.2026. Nicht aufgenommen: Anthropic, Mistral, Golem KI (404), Meta AI (ungültig),
-# VentureBeat (429), Engadget (403), arXiv cs.AI (400+ Einträge/Tag), heise Gesamtfeed (zu breit).
+# über die Berichterstattung gleich gewichtet erscheinen).
+# Alle URLs geprüft am 07.12.2026. Nicht aufgenommen: Golem KI (404), VentureBeat (429), Engadget (403),
+# arXiv cs.AI (400+ Einträge/Tag), heise Gesamtfeed (zu breit).
+# Geprüft am 16.12.2026 (Herstellerlücken):
+# - Mistral: RSS unter https://mistral.ai/news/rss (99 Einträge, Content-Type text/plain, parsebar) → aufgenommen.
+# - Anthropic: kein Feed (/rss.xml, /news/rss.xml 404); sitemap.xml hat nur lastmod (bei alten Beiträgen jüngst
+#   geändert, kein Veröffentlichungsdatum, keine Titel) → ungeeignet. /news listet Beiträge als <article>/<li> mit
+#   <time> und verlinkter Überschrift → type: html.
+# - Meta AI (ai.meta.com/blog): kein Feed (/blog/rss/ leitet auf die Startseite), Sitemap 403, Datum nur als Text in
+#   generierten CSS-Klassen ohne <time> → kein stabiler Adapter. Ersatz: „Engineering at Meta“ (Kategorie ML
+#   Applications, RSS) und der Meta-Newsroom-Feed zum Tag AI (viel Produkt-PR, daher deaktiviert).
 feeds:
   # Unabhängige Medien – international
   - name: "The Verge"
@@ -127,8 +140,26 @@ feeds:
     url: "https://blogs.nvidia.com/feed/"
   - name: "Microsoft Research"
     url: "https://www.microsoft.com/en-us/research/feed/"
+  - name: "Mistral AI"
+    url: "https://mistral.ai/news/rss"
+  - name: "Anthropic"
+    url: "https://www.anthropic.com/news"
+    type: html
+  - name: "Engineering at Meta"
+    url: "https://engineering.fb.com/category/ml-applications/feed/"
 
   # Optional – bei Bedarf auf enabled: true setzen.
+  - name: "Meta Newsroom (AI)"
+    url: "https://about.fb.com/news/tag/ai/feed/"
+    enabled: false
+  # Trendquelle: Hacker-News-Storys zu KI ab 150 Punkten (Drittanbieter hnrss.org, im Test 16.12.2026 zeitweise
+  # HTTP 502). Verlinkt beliebige Websites, Anreißer nur Punkte/Kommentarzahl – daher aus. Hugging Face Daily Papers
+  # (nur JSON-API, ~50 Paper/Tag, fast nur arXiv) und Reddit (blockt Rechenzentrums-IPs, Test: 404/429) sind bewusst
+  # keine regulären Quellen; sie dienen höchstens dem Quellen-Scout (Abschnitt scout).
+  - name: "Hacker News (KI)"
+    url: "https://hnrss.org/newest?q=AI&points=150"
+    max_items: 10
+    enabled: false
   - name: "Google Research"
     url: "https://research.google/blog/rss/"
     enabled: false
@@ -177,14 +208,15 @@ podcasts:
 # Moderatoren, Gemini-TTS vertont ihn (Free Tier). Optional: scheitert es, erscheint die Seite ohne Player.
 audio:
   enabled: true
-  language: "en"                   # Sprache der Hörfassung (unabhängig von der Seite)
-  max_minutes: 12                  # Länge richtet sich nach der Themenlage, höchstens so lang
+  language: "en"                   # Sprache der Hörfassung und des Podcast-Feeds (unabhängig von der Seite)
+  briefing:
+    max_minutes: 8                 # Länge richtet sich nach der Themenlage, höchstens so lang
   words_per_minute: 150            # Umrechnung Minuten <-> Wörter für die Längenvorgabe
   tts_model: "gemini-3.8-flash-tts"
   tts_fallback: "gemini-3.8-flash-lite-tts"
   max_words_per_request: 650       # ~4–5 Min. je TTS-Request (Limit ~11 Min. Ausgabe je Request)
   time_budget_seconds: 600         # Gesamtzeit für die Vertonung, danach ohne Audio weiter
-  bitrate_kbps: 48                 # MP3 mono; 12 Min. ≈ 4,3 MB
+  bitrate_kbps: 48                 # MP3 mono; 8 Min. ≈ 2,9 MB, 20 Min. ≈ 7,2 MB
   hosts:                           # genau zwei; Stimmen siehe ai.google.dev/gemini-api/docs/speech-generation
     - name: "Alex"
       voice: "Puck"
@@ -192,3 +224,119 @@ audio:
     - name: "Mia"
       voice: "Kore"
       style: "calm, knowledgeable tech analyst"
+# Gedächtnis (data/archive.json): Meldungen der Seite und Themenstränge mit Timeline. Gemini ordnet neue
+# Meldungen im Bewertungs-Request offenen Strängen zu (kein Zusatz-Request); die Hörfassung bekommt die
+# Vorgeschichte und stellt Rückbezüge her. enabled: false = Verhalten wie ohne Archiv.
+archive:
+  enabled: true
+  retention_days: 90               # Meldungen und inaktive Stränge älter als N Tage werden bereinigt
+  history_days: 45                 # Stränge/Vorgeschichte der letzten N Tage fließen in die Prompts
+  max_threads_in_prompt: 40        # offene Stränge im Bewertungs-Request (neueste zuerst; begrenzt Tokens)
+  max_timeline_entries: 20         # gespeicherte Meldungen je Strang (älteste fallen heraus)
+# Deep Dive: ausführliche Zusatzfolge zu einem Themenstrang mit viel Bewegung heute (Hintergrund, Chronologie,
+# Einordnung, offene Fragen) aus Timeline und heutigen Meldungen. Optional: scheitert es, erscheinen Briefing
+# und Seite trotzdem. Das Briefing verweist nur auf tatsächlich erzeugte Deep Dives.
+# Braucht audio, archive und episodes. enabled: false = nur das Briefing (bisheriges Verhalten).
+deepdive:
+  enabled: true
+  max_per_day: 1
+  min_items_today: 2               # Auslöser: mindestens N Meldungen des Strangs heute …
+  min_max_score: 9                 # … oder eine heutige Meldung mit Score >= N (Wendepunkt)
+  min_timeline_entries: 2          # und der Strang hat insgesamt mindestens N Meldungen (Vorgeschichte)
+  cooldown_days: 7                 # derselbe Strang frühestens nach N Tagen wieder
+  min_minutes: 12
+  max_minutes: 20
+  time_budget_seconds: 1200        # Gesamtzeit für die Vertonung des Deep Dives
+  max_tts_requests: 8              # Free-Tier-Schutz: TTS-Requests (inkl. Wiederholungen) je Deep Dive
+# Episodenarchiv (data/episodes.json) und Podcast-Feed (podcast.xml): MP3s liegen dauerhaft als Assets am
+# GitHub-Release "episodes" und werden bei jedem Deploy wieder in die Seite gelegt.
+episodes:
+  enabled: true
+  retention_days: 60               # ältere Folgen fallen aus Feed, Seite und Release
+  max_total_mb: 300                # Größenlimit aller Folgen (älteste zuerst entfernt; Pages max. 1 GB)
+# Quellen-Scout (Workflow scout-sources.yml, wöchentlich): findet neue Quellen (zitierte Domains aus Archiv und
+# Feed-Anreißern, Hacker News, optional Hugging Face Daily Papers, Reddit, Gemini mit Google-Suche), sucht den Feed
+# und prüft ihn (erreichbar, parsebar, frisch, Sprache). Gültige Feeds laufen zuerst im Schattenmodus: der Hauptlauf
+# bewertet ihre Artikel im selben Request mit (nie auf der Seite, nie in seen.json; Statistik in
+# data/scout-stats.json). Nach shadow_days mit genügend Artikeln und Trefferquote öffnet der Scout einen Pull
+# Request für config.yaml – aufgenommen wird nur per Merge. enabled: false = Hauptlauf exakt wie ohne Scout.
+scout:
+  enabled: true
+  shadow_days: 10                  # Mindestdauer im Schattenmodus vor einem Vorschlag
+  min_items: 10                    # … mit mindestens N bewerteten Artikeln
+  min_hit_rate: 0.15               # … davon mindestens 15 % mit Score >= filter.min_score (sonst rejected)
+  max_shadow_feeds: 5              # gleichzeitig im Schattenmodus
+  max_shadow_articles_per_run: 20  # nur freie Plätze im bestehenden Request (nie ein zusätzlicher Request)
+  max_new_candidates_per_run: 8    # neue Domains und Feed-Prüfungen je Scout-Lauf
+  lookback_days: 14                # Archiv-Fenster für zitierte Domains
+  min_mentions: 2                  # Domain muss mindestens N-mal erwähnt sein
+  max_feed_age_days: 14            # neuester Eintrag höchstens N Tage alt
+  min_feed_entries: 3
+  languages: ["de", "en"]
+  stale_feed_days: 30              # Issue-Vorschlag für Feeds ohne Treffer seit N Tagen (nie automatisch)
+  hn_queries: ["LLM", "AI agents", "open-weight model"]   # Hacker News (Algolia-API, ohne Key)
+  hn_min_points: 100
+  huggingface_papers: false        # erreichbar (api/daily_papers), liefert aber fast nur Projektseiten ohne Feed
+  reddit: []                       # z. B. ["LocalLLaMA"]; Reddit blockt GitHub-Runner oft (404/429, wird toleriert)
+  grounding: false                 # true = 1 Gemini-Request mit Google-Suche je Scout-Lauf (Secret GEMINI_API_KEY)
+  # blocked_domains: Standardliste (GitHub, YouTube, X, LinkedIn, Reddit, arXiv, Wikipedia, Medium …) – bei Bedarf
+  # komplett überschreiben.
+# Archiv & Suche (ohne LLM, bei jedem Lauf neu aus data/archive.json): dist/archiv/<YYYY-MM-DD>.html je Tag,
+# dist/archiv/index.html mit Volltextsuche im Browser (dist/search-index.json, eigenes Inline-Script, keine
+# Fremd-Skripte) und dist/thema/<id>.html mit der Timeline je Strang (ab 2 Meldungen). Braucht archive.
+# enabled: false = keine Zusatzseiten, kein Link auf der Hauptseite.
+pages:
+  enabled: true
+  search: true
+  topic_pages: true
+  max_index_items: 3000            # Suchindex: neueste N Meldungen (~0,3 KB je Meldung)
+  summary_chars: 200               # gekürzte Zusammenfassung je Meldung im Suchindex (0 = nur Titel/Quelle)
+  max_topic_pages: 300             # Themenseiten nur für die zuletzt aktualisierten N Stränge (Größe der Seite)
+# Wochenrückblick (data/weekly.json, dist/woche/<YYYY-Www>.html, Link auf der Hauptseite): am Stichtag genau
+# 1 Gemini-Request aus den Strängen und Meldungen der letzten 7 Tage – Themen der Woche, Entwicklungslinien (nur
+# aus den Timeline-Daten) und Takeaways für audience. Titel und Links kommen aus dem Archiv, nie vom LLM. Je
+# Kalenderwoche höchstens einmal (Doppelläufe kosten nichts); verpasst bzw. gescheitert = Nachholen bis
+# catch_up_days später. Braucht archive. enabled: false = kein Request, keine Seite.
+weekly:
+  enabled: true
+  weekday: 6                       # Stichtag: 0 = Montag … 6 = Sonntag (Woche = 7 Tage bis einschließlich Stichtag)
+  catch_up_days: 1                 # verpassten Rückblick bis N Tage nach dem Stichtag nachholen
+  max_threads: 12                  # Stränge im Prompt (meiste Meldungen der Woche zuerst)
+  max_items: 20                    # weitere Top-Meldungen der Woche ohne Strang
+  max_timeline_entries: 10         # Timeline-Einträge je Strang im Prompt (inkl. Vorgeschichte)
+  retention_weeks: 26
+  audio: false                     # true = zusätzlich als Podcast-Folge (Art weekly; braucht audio und episodes)
+  max_minutes: 8
+  max_tts_requests: 4
+  time_budget_seconds: 900
+# Betriebsübersicht: data/metrics.json (je Lauf: Requests, TTS, Quellen, Ausfälle, Kandidaten, Meldungen,
+# Audio; rollierend) und dist/status.html (Tabelle + Sparklines). Warnung in der Step-Summary, wenn ein Feed
+# an feed_outage_days Lauftagen in Folge ausfällt oder die Requests eines Tages warn_ratio der Quote erreichen.
+metrics:
+  enabled: true
+  retention_days: 60
+  status_page: true
+  feed_outage_days: 3
+  max_requests_per_day: 20         # Free-Tier-Tageslimit Text-Requests (AI Studio → Rate limits; selbst pflegen)
+  max_tts_requests_per_day: 15     # dito für die TTS-Modelle
+  warn_ratio: 0.8
+# Themen-Cluster: Meldungen desselben Strangs am selben Tag als eine Karte (alle Quellenlinks bleiben). Braucht
+# archive. enabled: false = jede Meldung als eigene Karte.
+cluster:
+  enabled: true
+# Qualität ohne Zusatz-Request: Volltext-Auszüge der Top-N Meldungen (SSRF-geschützter Abruf wie beim Scout) nur
+# als Kontext für die Skripte von Briefing und Deep Dive – die Bewertung bleibt bei Titel + Anreißer, weil Volltext
+# dort einen zweiten Request bräuchte. Badge „Primärquelle“ deterministisch über die Domainliste.
+quality:
+  fulltext_top_n: 5                # 0 = aus
+  fulltext_chars: 1500             # Auszug je Meldung im Skript-Prompt
+  fulltext_max_kb: 1024            # größere Seiten werden nicht geladen
+  primary_badge: true
+  # primary_domains: Standardliste (openai.com, anthropic.com, deepmind.google, blog.google, ai.meta.com,
+  # microsoft.com, nvidia.com, mistral.ai, huggingface.co, github.blog, arxiv.org, europa.eu …) – bei Bedarf
+  # komplett überschreiben; Subdomains zählen mit.
+# Feedback: 👍/👎 je Meldung nur im Browser (localStorage), Export als JSON oder vorbefüllter GitHub-Issue-Link –
+# gesendet wird nichts ohne Klick. repo: null = aus der Pages-URL (<owner>.github.io/<repo>/).
+feedback:
+  enabled: true
+  repo: null

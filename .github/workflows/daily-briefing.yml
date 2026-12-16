@@ -10,6 +10,10 @@ on:
         description: "Auch ausführen, wenn das heutige Briefing schon online ist"
         type: boolean
         default: true
+      weekly:
+        description: "Wochenrückblick jetzt (neu) erzeugen – sonst automatisch am Stichtag (weekly.weekday) bzw. danach nachgeholt"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -29,6 +33,7 @@ jobs:
       pages: read       # configure-pages prüft die Pages-Einrichtung
     outputs:
       run: ${{ steps.guard.outputs.run }}
+      base_url: ${{ steps.pages.outputs.base_url }}
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -49,9 +54,11 @@ jobs:
     needs: check
     if: needs.check.outputs.run == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 35
+    timeout-minutes: 70   # Bewertung + Briefing-Audio (≤ 10 Min.) + Deep Dive (≤ 20 Min.) + ggf. Wochenrückblick-Audio (≤ 15 Min.)
     permissions:
-      contents: write   # Commit von data/seen.json
+      contents: write   # Commit von data/*.json und Release-Assets der Podcast-Folgen
+    env:
+      EPISODES_RELEASE: episodes
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -66,23 +73,75 @@ jobs:
       - name: Install dependencies
         run: python -m pip install --disable-pip-version-check -r requirements.txt
 
+      # Folgen der Vortage (MP3 + Transkript) liegen als Assets am Release "episodes" und kommen zurück in die
+      # Seite. Scheitert das, erscheint das Briefing trotzdem; fehlende Folgen fehlen nur heute im Feed.
+      - name: Restore podcast episodes
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p dist
+          count=$(gh release view "$EPISODES_RELEASE" --json assets --jq '.assets | length' 2>/dev/null || echo 0)
+          if [ "$count" -gt 0 ]; then
+            gh release download "$EPISODES_RELEASE" --dir dist --pattern '*.mp3' --pattern '*.txt' --clobber \
+              || echo "::warning::Podcast-Folgen konnten nicht wiederhergestellt werden"
+          fi
+          echo "$count Asset(s) im Release $EPISODES_RELEASE"
+
       # Exit != 0 (alle Feeds tot, Gemini gescheitert, ...) stoppt hier: kein Commit, kein Deploy,
-      # die Seite vom Vortag bleibt online.
+      # die Seite vom Vortag bleibt online. Der Wochenrückblick entsteht im selben Lauf, sobald er fällig ist und
+      # für die Kalenderwoche noch nicht in data/weekly.json steht (Doppelläufe lösen keinen zweiten Request aus).
       - name: Generate briefing
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-        run: python -m briefing
+          SITE_BASE_URL: ${{ needs.check.outputs.base_url }}
+          WEEKLY_NOW: ${{ inputs.weekly }}
+        run: |
+          if [ "$WEEKLY_NOW" = "true" ]; then
+            python -m briefing --weekly-now
+          else
+            python -m briefing
+          fi
 
-      - name: Commit seen.json
+      # Neue Folgen hochladen, aus dem Index gefallene löschen. Ohne lesbaren Index wird nichts gelöscht.
+      - name: Persist podcast episodes
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ ! -f data/episodes.json ]; then echo "Kein Episodenarchiv"; exit 0; fi
+          if ! wanted=$(python -m briefing.episodes files data/episodes.json); then
+            echo "::warning::data/episodes.json unlesbar – Release bleibt unverändert"
+            exit 0
+          fi
+          if ! gh release view "$EPISODES_RELEASE" >/dev/null 2>&1; then
+            gh release create "$EPISODES_RELEASE" --title "Podcast-Episoden" --latest=false \
+              --notes "Automatisch verwaltet: MP3s und Transkripte für podcast.xml (data/episodes.json)." \
+              || { echo "::warning::Release $EPISODES_RELEASE konnte nicht angelegt werden"; exit 0; }
+          fi
+          existing=$(gh release view "$EPISODES_RELEASE" --json assets --jq '.assets[].name')
+          for name in $wanted; do
+            if ! grep -qxF "$name" <<< "$existing" && [ -f "dist/$name" ]; then
+              gh release upload "$EPISODES_RELEASE" "dist/$name" || echo "::warning::Upload fehlgeschlagen: $name"
+            fi
+          done
+          for name in $existing; do
+            if ! grep -qxF "$name" <<< "$wanted"; then
+              gh release delete-asset "$EPISODES_RELEASE" "$name" --yes || echo "::warning::Löschen fehlgeschlagen: $name"
+            fi
+          done
+
+      - name: Commit data/*.json
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add data/seen.json
+          for file in data/archive.json data/episodes.json data/scout-stats.json data/weekly.json data/metrics.json; do
+            if [ -f "$file" ]; then git add "$file"; fi
+          done
           if git diff --cached --quiet; then
-            echo "seen.json unverändert"
+            echo "data/*.json unverändert"
             exit 0
           fi
-          git commit -m "chore: update seen.json [skip ci]"
+          git commit -m "chore: update data/*.json [skip ci]"
           for _ in 1 2 3; do
             git push origin "HEAD:${GITHUB_REF_NAME}" && exit 0
             git pull --rebase origin "${GITHUB_REF_NAME}"

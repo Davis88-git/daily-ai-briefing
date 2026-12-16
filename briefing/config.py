@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from pathlib import Path
 from typing import Literal
 from urllib.parse import urlsplit
@@ -13,6 +14,14 @@ class ConfigError(Exception):
     pass
 
 
+def normalize_base_url(value: str) -> str:
+    """Prüft eine http(s)-Basisadresse und ergänzt den abschließenden Schrägstrich."""
+    parts = urlsplit(value.strip())
+    if parts.scheme not in ("http", "https") or not parts.netloc or parts.query or parts.fragment:
+        raise ValueError(f"ungültige Basis-URL: {value}")
+    return value.strip().rstrip("/") + "/"
+
+
 class _Strict(BaseModel):
     # Tippfehler in config.yaml sollen auffallen statt still ignoriert zu werden.
     model_config = ConfigDict(extra="forbid")
@@ -23,6 +32,13 @@ class Site(_Strict):
     short_name: str = "KI-Briefing"
     description: str = "Kuratierte KI-News des Tages"
     timezone: str = "Europe/Berlin"
+    # Absolute Adresse der Seite (für podcast.xml); None = Pages-URL aus dem Workflow (SITE_BASE_URL).
+    base_url: str | None = None
+
+    @field_validator("base_url")
+    @classmethod
+    def _base_url(cls, value: str | None) -> str | None:
+        return normalize_base_url(value) if value else None
 
     @field_validator("timezone")
     @classmethod
@@ -68,6 +84,8 @@ class Feed(_Strict):
     name: str | None = None
     enabled: bool = True
     max_items: int | None = Field(None, ge=1, le=200)
+    # rss = RSS/Atom; html = News-Übersichtsseite ohne Feed (Titel/Datum/Link aus <article>/<li> mit <time>)
+    type: Literal["rss", "html"] = "rss"
 
     @field_validator("url")
     @classmethod
@@ -84,10 +102,14 @@ class Host(_Strict):
     style: str = ""
 
 
+class BriefingAudio(_Strict):
+    max_minutes: int = Field(8, ge=2, le=30)
+
+
 class Audio(_Strict):
     enabled: bool = True
     language: Literal["de", "en"] = "en"
-    max_minutes: int = Field(12, ge=2, le=30)
+    briefing: BriefingAudio = Field(default_factory=BriefingAudio)
     words_per_minute: int = Field(150, ge=100, le=220)
     tts_model: str = "gemini-3.8-flash-tts"
     tts_fallback: str | None = "gemini-3.8-flash-lite-tts"
@@ -118,9 +140,208 @@ class Podcasts(_Strict):
     max_transcript_chars: int = Field(100_000, ge=2_000, le=400_000)
     feeds: list[Feed] = Field(default_factory=list)
 
+    @field_validator("feeds")
+    @classmethod
+    def _rss_only(cls, value: list[Feed]) -> list[Feed]:
+        if any(f.type != "rss" for f in value):
+            raise ValueError("podcasts.feeds unterstützen nur type: rss")
+        return value
+
     @property
     def enabled_feeds(self) -> list[Feed]:
         return [f for f in self.feeds if f.enabled] if self.enabled else []
+
+
+_SUBREDDIT = re.compile(r"[A-Za-z0-9_]{2,21}")
+_DOMAIN = re.compile(r"(?=.{3,253}$)([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}")
+
+
+class Scout(_Strict):
+    """Quellen-Scouting: neue Feeds erst im Schattenmodus messen, dann per Pull Request vorschlagen."""
+
+    enabled: bool = False
+    shadow_days: int = Field(10, ge=3, le=60)               # Mindestdauer im Schattenmodus
+    min_items: int = Field(10, ge=1, le=500)                # … mit mindestens so vielen bewerteten Artikeln
+    min_hit_rate: float = Field(0.15, ge=0, le=1)           # … und diesem Anteil mit Score >= filter.min_score
+    max_shadow_feeds: int = Field(5, ge=1, le=20)
+    max_shadow_articles_per_run: int = Field(20, ge=1, le=200)
+    max_new_candidates_per_run: int = Field(8, ge=1, le=30)
+    lookback_days: int = Field(14, ge=1, le=90)             # Archiv-Fenster für zitierte Domains
+    min_mentions: int = Field(2, ge=1, le=50)
+    max_feed_age_days: int = Field(14, ge=1, le=90)         # neuester Feed-Eintrag höchstens so alt
+    min_feed_entries: int = Field(3, ge=1, le=100)
+    languages: list[Literal["de", "en"]] = Field(default_factory=lambda: ["de", "en"], min_length=1)
+    stale_feed_days: int = Field(30, ge=7, le=365)          # Aufräumvorschlag für Feeds ohne Treffer
+    hn_queries: list[str] = Field(default_factory=lambda: ["LLM", "AI agents", "open-weight model"])
+    hn_min_points: int = Field(100, ge=0, le=5000)
+    huggingface_papers: bool = False
+    reddit: list[str] = Field(default_factory=list)
+    grounding: bool = False                                 # 1 Gemini-Request mit Google-Suche je Scout-Lauf
+    blocked_domains: list[str] = Field(default_factory=lambda: [
+        "github.com", "github.io", "youtube.com", "youtu.be", "x.com", "twitter.com", "linkedin.com", "lnkd.in",
+        "facebook.com", "instagram.com", "threads.net", "tiktok.com", "bsky.app", "mastodon.social", "t.me",
+        "discord.com", "discord.gg", "reddit.com", "redd.it", "news.ycombinator.com", "ycombinator.com", "arxiv.org",
+        "wikipedia.org", "medium.com", "google.com", "goo.gl", "apple.com", "spotify.com", "amazon.com", "amzn.to",
+        "t.co", "bit.ly", "aka.ms", "ow.ly", "buff.ly", "tinyurl.com", "huggingface.co", "doi.org", "archive.org",
+        "creativecommons.org", "gravatar.com", "feedburner.com", "wordpress.org", "wp.com", "patreon.com",
+        "ko-fi.com", "buymeacoffee.com", "imgur.com", "flickr.com", "giphy.com",
+    ])
+
+    @field_validator("reddit")
+    @classmethod
+    def _subreddits(cls, value: list[str]) -> list[str]:
+        for name in value:
+            if not _SUBREDDIT.fullmatch(name):
+                raise ValueError(f"ungültiger Subreddit-Name: {name}")
+        return value
+
+    @field_validator("blocked_domains")
+    @classmethod
+    def _domains(cls, value: list[str]) -> list[str]:
+        cleaned = [d.strip().lower().removeprefix("www.") for d in value]
+        for domain in cleaned:
+            if not _DOMAIN.fullmatch(domain):
+                raise ValueError(f"ungültige Domain: {domain}")
+        return cleaned
+
+    @field_validator("hn_queries")
+    @classmethod
+    def _queries(cls, value: list[str]) -> list[str]:
+        if any(not q.strip() or len(q) > 100 for q in value):
+            raise ValueError("scout.hn_queries: Suchbegriffe dürfen nicht leer und höchstens 100 Zeichen lang sein")
+        return [q.strip() for q in value]
+
+
+class Archive(_Strict):
+    enabled: bool = True
+    retention_days: int = Field(90, ge=7, le=730)
+    history_days: int = Field(45, ge=1, le=365)
+    max_threads_in_prompt: int = Field(40, ge=0, le=200)
+    max_timeline_entries: int = Field(20, ge=2, le=200)
+
+    @model_validator(mode="after")
+    def _history_within_retention(self) -> Archive:
+        if self.history_days > self.retention_days:
+            raise ValueError("archive.history_days darf höchstens archive.retention_days sein")
+        return self
+
+
+class Deepdive(_Strict):
+    enabled: bool = True
+    max_per_day: int = Field(1, ge=1, le=3)
+    min_items_today: int = Field(2, ge=1, le=20)        # Auslöser: so viele Meldungen des Strangs heute …
+    min_max_score: int = Field(9, ge=1, le=10)          # … oder eine Meldung mit mindestens diesem Score
+    min_timeline_entries: int = Field(2, ge=1, le=200)  # Strang braucht so viele Meldungen insgesamt
+    cooldown_days: int = Field(7, ge=0, le=90)
+    min_minutes: int = Field(12, ge=3, le=40)
+    max_minutes: int = Field(20, ge=3, le=40)
+    time_budget_seconds: int = Field(1200, ge=60, le=3600)
+    max_tts_requests: int = Field(8, ge=1, le=30)
+
+    @model_validator(mode="after")
+    def _minutes(self) -> Deepdive:
+        if self.min_minutes > self.max_minutes:
+            raise ValueError("deepdive.min_minutes darf höchstens deepdive.max_minutes sein")
+        return self
+
+
+class Episodes(_Strict):
+    enabled: bool = True
+    retention_days: int = Field(60, ge=1, le=365)
+    max_total_mb: int = Field(300, ge=10, le=900)       # GitHub Pages: max. 1 GB je Seite
+
+
+def _clean_domains(value: list[str]) -> list[str]:
+    cleaned = [d.strip().lower().removeprefix("www.") for d in value]
+    for domain in cleaned:
+        if not _DOMAIN.fullmatch(domain):
+            raise ValueError(f"ungültige Domain: {domain}")
+    return cleaned
+
+
+class Pages(_Strict):
+    """Archivseiten je Tag, Themenseiten je Strang und clientseitige Suche (alles aus archive.json, ohne LLM)."""
+
+    enabled: bool = True
+    search: bool = True
+    topic_pages: bool = True
+    max_index_items: int = Field(3000, ge=50, le=20_000)    # Suchindex: neueste N Meldungen
+    summary_chars: int = Field(200, ge=0, le=400)           # gekürzte Zusammenfassung im Suchindex
+    max_topic_pages: int = Field(300, ge=1, le=2000)        # Themenseiten: zuletzt aktualisierte N Stränge
+
+
+class Weekly(_Strict):
+    """Wochenrückblick: 1 Gemini-Request pro Woche aus archive.json."""
+
+    enabled: bool = True
+    weekday: int = Field(6, ge=0, le=6)                     # 0 = Montag … 6 = Sonntag
+    catch_up_days: int = Field(1, ge=0, le=5)               # verpassten Rückblick bis N Tage später nachholen
+    max_threads: int = Field(12, ge=1, le=40)
+    max_items: int = Field(20, ge=0, le=60)
+    max_timeline_entries: int = Field(10, ge=2, le=50)
+    retention_weeks: int = Field(26, ge=1, le=104)
+    audio: bool = False                                     # zusätzlich als Podcast-Folge (kind weekly)
+    max_minutes: int = Field(8, ge=2, le=20)
+    max_tts_requests: int = Field(4, ge=1, le=20)
+    time_budget_seconds: int = Field(900, ge=60, le=1800)
+
+
+class Metrics(_Strict):
+    """Betriebskennzahlen je Lauf (data/metrics.json) und Statusseite."""
+
+    enabled: bool = True
+    retention_days: int = Field(60, ge=7, le=365)
+    status_page: bool = True
+    feed_outage_days: int = Field(3, ge=2, le=30)           # Warnung ab N Tagen Ausfall in Folge
+    max_requests_per_day: int = Field(20, ge=1, le=100_000)       # Text-Requests (Free-Tier-RPD, selbst eintragen)
+    max_tts_requests_per_day: int = Field(15, ge=1, le=100_000)
+    warn_ratio: float = Field(0.8, gt=0, le=1)
+
+
+class Cluster(_Strict):
+    """Meldungen desselben Themenstrangs am selben Tag als eine Karte (braucht archive für die Strang-Zuordnung)."""
+
+    enabled: bool = True
+
+
+_DEFAULT_PRIMARY = [
+    "openai.com", "anthropic.com", "deepmind.google", "blog.google", "research.google", "ai.google.dev",
+    "ai.meta.com", "about.fb.com", "engineering.fb.com", "microsoft.com", "blogs.microsoft.com", "nvidia.com",
+    "mistral.ai", "huggingface.co", "github.blog", "aws.amazon.com", "x.ai", "cohere.com", "stability.ai",
+    "machinelearning.apple.com", "arxiv.org", "europa.eu",
+]
+
+
+class Quality(_Strict):
+    """Volltext-Auszüge für die Podcast-Skripte (0 = aus) und deterministisches Badge „Primärquelle“."""
+
+    fulltext_top_n: int = Field(0, ge=0, le=20)             # 0 = aus
+    fulltext_chars: int = Field(1500, ge=200, le=5000)
+    fulltext_max_kb: int = Field(1024, ge=64, le=5120)
+    primary_badge: bool = True
+    primary_domains: list[str] = Field(default_factory=lambda: list(_DEFAULT_PRIMARY))
+
+    @field_validator("primary_domains")
+    @classmethod
+    def _domains(cls, value: list[str]) -> list[str]:
+        return _clean_domains(value)
+
+
+_REPO = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})/[A-Za-z0-9._-]{1,100}")
+
+
+class FeedbackConfig(_Strict):
+    """👍/👎 nur im Browser (localStorage); Export bzw. vorbefüllter Issue-Link erst nach Klick."""
+
+    enabled: bool = True
+    repo: str | None = None                                 # "owner/repo"; None = aus site.base_url/SITE_BASE_URL
+
+    @field_validator("repo")
+    @classmethod
+    def _repo(cls, value: str | None) -> str | None:
+        if value is not None and not _REPO.fullmatch(value):
+            raise ValueError(f"feedback.repo muss owner/repo sein: {value}")
+        return value
 
 
 class Config(_Strict):
@@ -136,6 +357,17 @@ class Config(_Strict):
     feeds: list[Feed] = Field(min_length=1)
     podcasts: Podcasts = Field(default_factory=Podcasts)
     audio: Audio = Field(default_factory=lambda: Audio(enabled=False))
+    # Ohne Abschnitt in config.yaml aus: Verhalten wie vor Einführung des Archivs.
+    archive: Archive = Field(default_factory=lambda: Archive(enabled=False))
+    deepdive: Deepdive = Field(default_factory=lambda: Deepdive(enabled=False))
+    episodes: Episodes = Field(default_factory=lambda: Episodes(enabled=False))
+    scout: Scout = Field(default_factory=Scout)
+    pages: Pages = Field(default_factory=lambda: Pages(enabled=False))
+    weekly: Weekly = Field(default_factory=lambda: Weekly(enabled=False))
+    metrics: Metrics = Field(default_factory=lambda: Metrics(enabled=False))
+    cluster: Cluster = Field(default_factory=lambda: Cluster(enabled=False))
+    quality: Quality = Field(default_factory=lambda: Quality(primary_badge=False))
+    feedback: FeedbackConfig = Field(default_factory=lambda: FeedbackConfig(enabled=False))
 
     @field_validator("categories")
     @classmethod
@@ -153,6 +385,36 @@ class Config(_Strict):
             raise ValueError(
                 "filter.max_candidates darf höchstens 2 × filter.max_articles_per_request sein"
             )
+        if self.scout.enabled and self.scout.max_shadow_articles_per_run > self.filter.max_articles_per_request:
+            raise ValueError("scout.max_shadow_articles_per_run darf höchstens filter.max_articles_per_request sein")
+        if self.deepdive.enabled:
+            if not (self.audio.enabled and self.archive.enabled and self.episodes.enabled):
+                raise ValueError("deepdive.enabled erfordert audio.enabled, archive.enabled und episodes.enabled")
+            if self.deepdive.max_minutes * self.audio.words_per_minute > (
+                self.deepdive.max_tts_requests * self.audio.max_words_per_request
+            ):
+                raise ValueError(
+                    "deepdive.max_minutes × audio.words_per_minute passt nicht in "
+                    "deepdive.max_tts_requests × audio.max_words_per_request"
+                )
+        if self.pages.enabled and not self.archive.enabled:
+            raise ValueError("pages.enabled erfordert archive.enabled")
+        if self.weekly.enabled and not self.archive.enabled:
+            raise ValueError("weekly.enabled erfordert archive.enabled")
+        if self.cluster.enabled and not self.archive.enabled:
+            raise ValueError("cluster.enabled erfordert archive.enabled (Gruppierung über Themenstränge)")
+        if self.weekly.enabled and self.weekly.audio:
+            if not (self.audio.enabled and self.episodes.enabled):
+                raise ValueError("weekly.audio erfordert audio.enabled und episodes.enabled")
+            if self.weekly.max_minutes * self.audio.words_per_minute > (
+                self.weekly.max_tts_requests * self.audio.max_words_per_request
+            ):
+                raise ValueError(
+                    "weekly.max_minutes × audio.words_per_minute passt nicht in "
+                    "weekly.max_tts_requests × audio.max_words_per_request"
+                )
+        if self.quality.fulltext_top_n and not self.audio.enabled:
+            raise ValueError("quality.fulltext_top_n > 0 erfordert audio.enabled (Volltext fließt nur in die Podcast-Skripte)")
         return self
 
     @property

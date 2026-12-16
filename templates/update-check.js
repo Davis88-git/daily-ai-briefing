@@ -2,14 +2,23 @@
   "use strict";
   // Homescreen-Apps werden oft aus dem Cache bzw. Hintergrund fortgesetzt: neuen Stand einmalig nachladen.
   var meta = document.querySelector('meta[name="briefing-version"]');
-  var audio = document.querySelector("audio");
-  // Sperrbildschirm/Benachrichtigung: Titel und Icon statt der Dateiname.
-  if (audio && "mediaSession" in navigator && window.MediaMetadata) {
-    navigator.mediaSession.metadata = new MediaMetadata({
-      title: audio.getAttribute("data-title") || document.title,
-      artist: document.title,
-      artwork: [{ src: "icon-512.png", sizes: "512x512", type: "image/png" }]
+  var players = Array.prototype.slice.call(document.querySelectorAll("audio"));
+  players.forEach(function (audio) {
+    audio.addEventListener("play", function () {
+      // Immer nur eine Folge gleichzeitig.
+      players.forEach(function (other) { if (other !== audio) other.pause(); });
+      // Sperrbildschirm/Benachrichtigung: Titel und Icon statt der Dateiname.
+      if ("mediaSession" in navigator && window.MediaMetadata) {
+        navigator.mediaSession.metadata = new MediaMetadata({
+          title: audio.getAttribute("data-title") || document.title,
+          artist: document.title,
+          artwork: [{ src: "icon-512.png", sizes: "512x512", type: "image/png" }]
+        });
+      }
     });
+  });
+  function playing() {
+    return players.some(function (audio) { return !audio.paused; });
   }
   if (!meta || !window.fetch) return;
   var current = meta.getAttribute("content");
@@ -18,8 +27,8 @@
 
   function check() {
     var now = Date.now();
-    // Kein Neuladen, solange das Briefing abgespielt wird.
-    if (now - lastCheck < 30000 || (audio && !audio.paused)) return;
+    // Kein Neuladen, solange eine Folge abgespielt wird.
+    if (now - lastCheck < 30000 || playing()) return;
     lastCheck = now;
     fetch("version.json?t=" + now, { cache: "no-store" })
       .then(function (r) { return r.ok ? r.json() : null; })

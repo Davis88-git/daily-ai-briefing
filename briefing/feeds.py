@@ -9,6 +9,7 @@ import logging
 import re
 import urllib.error
 import urllib.request
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
@@ -166,6 +167,174 @@ def parse_feed(feed: Feed, data: bytes, cfg: Config, now: datetime) -> tuple[str
     return name, articles
 
 
+_MONTHS = {m: i for i, m in enumerate(
+    ("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"), start=1)}
+_DATE_MDY = re.compile(r"\b([A-Za-z]{3,9})\.?\s+(\d{1,2}),?\s+(\d{4})\b")
+_DATE_DMY = re.compile(r"\b(\d{1,2})\.?\s+([A-Za-z]{3,9})\.?\s+(\d{4})\b")
+_DATE_ISO = re.compile(r"\b(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2})(?::(\d{2}))?(Z|[+-]\d{2}:?\d{2})?)?")
+_LISTING_BLOCKS = frozenset({"article", "li"})
+_HEADINGS = frozenset({"h1", "h2", "h3", "h4"})
+
+
+def parse_listing_date(value: str) -> datetime | None:
+    """Datum aus <time datetime> oder Text („Dec 4, 2026“, „4 December 2026“, ISO); ohne Uhrzeit 00:00 UTC."""
+    text = value.strip()
+    if match := _DATE_ISO.search(text):
+        year, month, day, hour, minute, second, zone = match.groups()
+        try:
+            stamp = datetime(int(year), int(month), int(day), int(hour or 0), int(minute or 0), int(second or 0))
+            if zone and zone != "Z":
+                sign = 1 if zone[0] == "+" else -1
+                digits = zone[1:].replace(":", "")
+                offset = timedelta(hours=int(digits[:2]), minutes=int(digits[2:]))
+                return stamp.replace(tzinfo=timezone(sign * offset)).astimezone(timezone.utc)
+            return stamp.replace(tzinfo=timezone.utc)
+        except ValueError:
+            return None
+    for pattern, order in ((_DATE_MDY, (0, 1, 2)), (_DATE_DMY, (1, 0, 2))):
+        if match := pattern.search(text):
+            groups = match.groups()
+            month = _MONTHS.get(groups[order[0]][:3].lower())
+            if month:
+                try:
+                    return datetime(int(groups[order[2]]), month, int(groups[order[1]]), tzinfo=timezone.utc)
+                except ValueError:
+                    return None
+    return None
+
+
+@dataclass
+class _Block:
+    tag: str
+    time: str = ""
+    href: str | None = None
+    title: str = ""
+    summary: str = ""
+    emitted_child: bool = False
+
+
+class _ListingParser(HTMLParser):
+    """Sucht <article>/<li>-Blöcke mit <time>, einer verlinkten Überschrift und optional einem Absatz."""
+
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self.blocks: list[_Block] = []
+        self.entries: list[_Block] = []
+        self.page_title = ""
+        self._anchors: list[str | None] = []
+        self._skip = 0
+        self._in_title = False
+        self._time: list[str] | None = None
+        self._heading: list[str] | None = None
+        self._heading_href: str | None = None
+        self._para: list[str] | None = None
+
+    def handle_starttag(self, tag, attrs):
+        attributes = dict(attrs)
+        if tag in ("script", "style", "svg"):
+            self._skip += 1
+        elif tag == "title":
+            self._in_title = True
+        elif tag in _LISTING_BLOCKS:
+            self.blocks.append(_Block(tag))
+        elif tag == "a":
+            href = (attributes.get("href") or "").strip() or None
+            self._anchors.append(href)
+            if self._heading is not None and self._heading_href is None:
+                self._heading_href = href
+        elif tag == "time" and self.blocks and not self.blocks[-1].time:
+            self._time = [attributes.get("datetime") or ""]
+        elif tag in _HEADINGS and self.blocks and self.blocks[-1].href is None:
+            self._heading = []
+            self._heading_href = next((a for a in reversed(self._anchors) if a), None)
+        elif tag == "p" and self.blocks and self.blocks[-1].title and not self.blocks[-1].summary and self._heading is None:
+            self._para = []
+
+    def handle_endtag(self, tag):
+        if tag in ("script", "style", "svg"):
+            self._skip = max(0, self._skip - 1)
+        elif tag == "title":
+            self._in_title = False
+        elif tag == "a" and self._anchors:
+            self._anchors.pop()
+        elif tag == "time" and self._time is not None:
+            if self.blocks:
+                # datetime-Attribut hat Vorrang vor dem angezeigten Text.
+                self.blocks[-1].time = self._time[0] or " ".join("".join(self._time[1:]).split())
+            self._time = None
+        elif tag in _HEADINGS and self._heading is not None:
+            title = " ".join("".join(self._heading).split())
+            if self.blocks and title and self._heading_href:
+                self.blocks[-1].title, self.blocks[-1].href = title, self._heading_href
+            self._heading = None
+        elif tag == "p" and self._para is not None:
+            if self.blocks:
+                self.blocks[-1].summary = " ".join("".join(self._para).split())
+            self._para = None
+        elif tag in _LISTING_BLOCKS and any(b.tag == tag for b in self.blocks):
+            while self.blocks:
+                block = self.blocks.pop()
+                if block.tag == tag:
+                    break
+            if block.time and block.title and block.href and not block.emitted_child:
+                self.entries.append(block)
+                if self.blocks:
+                    self.blocks[-1].emitted_child = True
+            elif block.emitted_child and self.blocks:
+                self.blocks[-1].emitted_child = True
+
+    def handle_data(self, data):
+        if self._skip:
+            return
+        if self._in_title:
+            self.page_title += data
+        if self._time is not None:
+            self._time.append(data)
+        elif self._heading is not None:
+            self._heading.append(data)
+        elif self._para is not None:
+            self._para.append(data)
+
+
+def _site(host: str) -> str:
+    labels = host.lower().removeprefix("www.").split(".")
+    return ".".join(labels[-2:])
+
+
+def parse_listing(feed: Feed, data: bytes, cfg: Config, now: datetime) -> tuple[str, list[Article]]:
+    """HTML-Übersichtsseite als Feed: Titel, Link und Datum stammen aus dem Markup (nie vom LLM)."""
+    parser = _ListingParser()
+    try:
+        parser.feed(data.decode("utf-8", errors="replace"))
+        parser.close()
+    except Exception as exc:
+        raise ValueError(f"HTML nicht lesbar ({exc})"[:160]) from exc
+    name = feed.name or html_to_text(parser.page_title) or urlsplit(feed.url).hostname or feed.url
+    site = _site(urlsplit(feed.url).hostname or "")
+    cutoff = now - timedelta(hours=cfg.filter.lookback_hours + cfg.filter.overlap_hours)
+    recognized: dict[str, Article] = {}
+    for block in parser.entries:
+        url = urljoin(feed.url, block.href or "")
+        parts = urlsplit(url)
+        # Nur Beiträge der eigenen Website (keine Werbe-/Fremdlinks).
+        if parts.scheme not in ("http", "https") or _site(parts.hostname or "") != site:
+            continue
+        published = parse_listing_date(block.time)
+        if published is None:
+            continue
+        try:
+            key = article_key(url)
+        except ValueError:
+            continue
+        snippet = truncate(html_to_text(block.summary), cfg.filter.snippet_chars)
+        recognized.setdefault(key, Article(key, html_to_text(block.title), url, name, published, snippet))
+    if not recognized:
+        raise ValueError("keine Einträge erkannt (Seitenstruktur geändert?)")
+    articles = [a for a in recognized.values() if cutoff <= a.published <= now + FUTURE_TOLERANCE]
+    articles.sort(key=lambda a: a.published, reverse=True)
+    return name, articles
+
+
 def _download(url: str, cfg: Config) -> bytes:
     headers = {"User-Agent": cfg.fetch.user_agent, "Accept": _ACCEPT, "Accept-Encoding": "gzip"}
     request = urllib.request.Request(url, headers=headers)
@@ -193,12 +362,22 @@ def _describe(exc: Exception) -> str:
     return f"{type(exc).__name__}: {exc}"[:160]
 
 
-def fetch_all(cfg: Config, now: datetime) -> list[FeedResult]:
-    feeds = cfg.enabled_feeds
+def fetch_all(
+    cfg: Config,
+    now: datetime,
+    feeds: list[Feed] | None = None,
+    download: Callable[[str, Config], bytes] | None = None,
+) -> list[FeedResult]:
+    """Ruft die aktivierten Feeds (bzw. feeds) parallel ab; download ersetzt den Standard-Abruf (z. B. SSRF-Schutz)."""
+    feeds = cfg.enabled_feeds if feeds is None else feeds
+    fetch = download or _download
+    if not feeds:
+        return []
 
     def work(feed: Feed) -> FeedResult:
+        parse = parse_listing if feed.type == "html" else parse_feed
         try:
-            name, articles = parse_feed(feed, _download(feed.url, cfg), cfg, now)
+            name, articles = parse(feed, fetch(feed.url, cfg), cfg, now)
         except Exception as exc:
             name = feed.name or urlsplit(feed.url).hostname or feed.url
             return FeedResult(feed, name, ok=False, error=_describe(exc))

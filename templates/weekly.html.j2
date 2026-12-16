@@ -1,0 +1,59 @@
+{% extends "page.html.j2" %}
+{% block content %}
+{% if audio %}
+<section class="listen deepdive" aria-label="{{ heading }}">
+  <audio controls preload="metadata" src="{{ audio }}"></audio>
+{% if transcript %}
+  <p class="listen-note"><a href="{{ transcript }}">{{ ui.transcript }}</a></p>
+{% endif %}
+</section>
+{% endif %}
+{% if intro %}
+  <p class="summary">{{ intro }}</p>
+{% endif %}
+  <section class="category">
+    <h2>{{ ui.themes }}</h2>
+{% for theme in themes %}
+    <article class="card">
+      <h3>{{ theme.title }}</h3>
+      <p class="summary">{{ theme.text }}</p>
+{% if theme.links %}
+      <ul class="points">
+{% for link in theme.links %}
+        <li><a href="{{ link.url }}" rel="noreferrer">{{ link.title }}</a> <span class="muted">{{ link.source }} · {{ link.date }}</span></li>
+{% endfor %}
+      </ul>
+{% endif %}
+    </article>
+{% endfor %}
+  </section>
+{% if developments %}
+  <section class="category">
+    <h2>{{ ui.developments }}</h2>
+{% for dev in developments %}
+    <article class="card">
+      <h3>{% if dev.href %}<a href="{{ dev.href }}">{{ dev.title }}</a>{% else %}{{ dev.title }}{% endif %}</h3>
+      <p class="summary">{{ dev.text }}</p>
+      <ol class="timeline">
+{% for link in dev.timeline %}
+        <li><span class="muted">{{ link.date }} · {{ link.source }}</span><br><a href="{{ link.url }}" rel="noreferrer">{{ link.title }}</a></li>
+{% endfor %}
+      </ol>
+    </article>
+{% endfor %}
+  </section>
+{% endif %}
+{% if takeaways %}
+  <section class="category">
+    <h2>{{ ui.takeaways }}</h2>
+    <ul class="points">
+{% for takeaway in takeaways %}
+      <li>{{ takeaway }}</li>
+{% endfor %}
+    </ul>
+  </section>
+{% endif %}
+{% endblock %}
+{% block footer %}
+  <p>{{ note }}</p>
+{% endblock %}

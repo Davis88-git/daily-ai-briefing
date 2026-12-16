@@ -1,0 +1,52 @@
+{% extends "page.html.j2" %}
+{% block content %}
+  <section class="category">
+    <h2>{{ ui.warnings }}</h2>
+{% if warnings %}
+    <ul class="plain">
+{% for warning in warnings %}
+      <li class="warn">⚠ {{ warning }}</li>
+{% endfor %}
+    </ul>
+{% else %}
+    <p class="muted">{{ ui.no_warnings }}</p>
+{% endif %}
+  </section>
+{% if series %}
+  <section class="category spark">
+{% for s in series %}
+    <figure>
+      <figcaption>{{ s.label }} · {{ s.last }} (max {{ s.max }})</figcaption>
+      <svg viewBox="0 0 120 30" preserveAspectRatio="none" role="img" aria-label="{{ s.label }} {{ s.since }}"><polyline fill="none" stroke="currentColor" stroke-width="1.5" points="{{ s.points }}"/></svg>
+    </figure>
+{% endfor %}
+  </section>
+{% endif %}
+{% if outages %}
+  <section class="category">
+    <h2>{{ ui.outages }}</h2>
+    <ul class="plain">
+{% for name, days in outages %}
+      <li class="warn">{{ name }}: {{ days }}</li>
+{% endfor %}
+    </ul>
+  </section>
+{% endif %}
+  <section class="category">
+    <h2>{{ ui.runs }}</h2>
+{% if rows %}
+    <div class="table-wrap">
+      <table>
+        <thead><tr>{% for column in ui.columns %}<th>{{ column }}</th>{% endfor %}</tr></thead>
+        <tbody>
+{% for row in rows %}
+          <tr><td>{{ row.when }}{% if row.dry_run %} ({{ ui.dry_run }}){% endif %}</td><td>{{ row.requests }}</td><td>{{ row.tts }}</td><td>{{ row.feeds }}</td><td>{{ row.candidates }}</td><td>{{ row.checked }}</td><td>{{ row.stories }}</td><td>{{ row.audio }}</td><td>{{ row.models }}</td><td>{{ row.failed }}</td></tr>
+{% endfor %}
+        </tbody>
+      </table>
+    </div>
+{% else %}
+    <p class="muted">{{ ui.no_runs }}</p>
+{% endif %}
+  </section>
+{% endblock %}

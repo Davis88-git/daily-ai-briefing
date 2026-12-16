@@ -1,0 +1,20 @@
+{% extends "page.html.j2" %}
+{% block content %}
+{% if status %}
+  <p class="summary">{{ status }}</p>
+{% endif %}
+  <section class="category">
+    <h2>Timeline</h2>
+    <ol class="timeline">
+{% for entry in timeline %}
+      <li>
+        <p class="byline">{% if entry.day_href %}<a href="{{ entry.day_href }}">{{ entry.date }}</a>{% else %}{{ entry.date }}{% endif %} · {{ entry.source }}</p>
+        <p class="plain">{% if entry.url %}<a href="{{ entry.url }}" rel="noreferrer">{{ entry.headline }}</a>{% else %}{{ entry.headline }}{% endif %}</p>
+{% if entry.point and entry.point != entry.headline %}
+        <p class="muted">{{ entry.point }}</p>
+{% endif %}
+      </li>
+{% endfor %}
+    </ol>
+  </section>
+{% endblock %}

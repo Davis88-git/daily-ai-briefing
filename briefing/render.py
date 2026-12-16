@@ -4,8 +4,9 @@ import base64
 import hashlib
 import json
 import shutil
+from collections.abc import Sequence
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -14,9 +15,11 @@ from markupsafe import Markup
 
 from .audio import AudioEpisode
 from .config import Config
+from .episodes import EPISODE_FILE
 from .feeds import Article, normalize_url
 from .llm import Assessment, EpisodeDigest
 from .podcasts import Episode
+from .quality import is_primary
 
 UI = {
     "de": {
@@ -40,6 +43,22 @@ UI = {
         "listen_note": "{language} · KI-generierte Stimmen",
         "language_names": {"de": "Deutsch", "en": "Englisch"},
         "transcript": "Transkript",
+        "deepdive": "Deep Dive",
+        "subscribe": "Podcast abonnieren",
+        "subscribe_note": "RSS-Feed für Podcast-Apps mit Briefing und Deep Dives:",
+        "thread": "Teil von: {title} · seit {since} · {count}",
+        "primary": "Primärquelle",
+        "cluster": "{n} Quellen berichten",
+        "cluster_same": "{n} Meldungen dazu",
+        "weekly": "Wochenrückblick",
+        "vote_up": "Hilfreich",
+        "vote_down": "Nicht hilfreich",
+        "feedback_note": "👍/👎 werden nur in diesem Browser gespeichert (localStorage) – gesendet wird nichts, "
+                         "außer du exportierst es selbst.",
+        "feedback_count": "{n} Bewertung(en)",
+        "feedback_export": "Feedback exportieren",
+        "feedback_issue": "Als GitHub-Issue vorbereiten",
+        "feedback_clear": "Löschen",
     },
     "en": {
         "weekdays": ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"),
@@ -62,6 +81,21 @@ UI = {
         "listen_note": "{language} · AI-generated voices",
         "language_names": {"de": "German", "en": "English"},
         "transcript": "Transcript",
+        "deepdive": "Deep dive",
+        "subscribe": "Subscribe to the podcast",
+        "subscribe_note": "RSS feed for podcast apps with briefings and deep dives:",
+        "thread": "Part of: {title} · since {since} · {count}",
+        "primary": "Primary source",
+        "cluster": "{n} sources report",
+        "cluster_same": "{n} related stories",
+        "weekly": "Weekly review",
+        "vote_up": "Useful",
+        "vote_down": "Not useful",
+        "feedback_note": "👍/👎 are stored in this browser only (localStorage) – nothing is sent unless you export it.",
+        "feedback_count": "{n} rating(s)",
+        "feedback_export": "Export feedback",
+        "feedback_issue": "Prepare GitHub issue",
+        "feedback_clear": "Clear",
     },
 }
 
@@ -75,6 +109,17 @@ class BriefingItem:
     category: str
     score: int
     summary: str
+    key: str = ""
+    thread_id: str | None = None
+    # Volltext-Auszug nur für die Podcast-Skripte (nie auf der Seite, nie im Archiv).
+    context: str = ""
+
+
+@dataclass(frozen=True)
+class ThreadBadge:
+    title: str
+    first_seen: date
+    count: int
 
 
 @dataclass(frozen=True)
@@ -122,7 +167,7 @@ def drop_covered(items: list[BriefingItem], podcasts: list[PodcastItem]) -> list
 def build_items(candidates: list[Article], assessments: dict[str, Assessment], cfg: Config) -> list[BriefingItem]:
     """Merge per ID: Titel, URL, Quelle und Zeitpunkt stammen ausschließlich aus dem Feed."""
     items = [
-        BriefingItem(a.title, a.url, a.source, a.published, v.category, v.relevance_score, v.summary)
+        BriefingItem(a.title, a.url, a.source, a.published, v.category, v.relevance_score, v.summary, a.key)
         for a in candidates
         if (v := assessments.get(a.key)) is not None and v.relevance_score >= cfg.filter.min_score
     ]
@@ -166,16 +211,53 @@ def _short(local: datetime, lang: str) -> str:
     return f"{weekday} {UI['en']['months'][local.month - 1][:3]} {local.day} · {local:%H:%M}"
 
 
-def _item_view(item: BriefingItem, tz: ZoneInfo, lang: str) -> dict:
+def _item_view(
+    item: BriefingItem, tz: ZoneInfo, lang: str, badge: ThreadBadge | None = None, *,
+    primary_domains: Sequence[str] = (), topic_href: str = "",
+) -> dict:
+    thread = ""
+    if badge:
+        since = (f"{badge.first_seen:%d.%m.%Y}" if lang == "de"
+                 else f"{UI['en']['months'][badge.first_seen.month - 1][:3]} {badge.first_seen.day}, {badge.first_seen.year}")
+        thread = UI[lang]["thread"].format(title=badge.title, since=since, count=_plural(UI[lang]["count"], badge.count))
     return {
         "title": item.title,
         "url": item.url,
         "source": item.source,
         "summary": item.summary,
+        "key": item.key,
+        "category": item.category,
         "iso": item.published.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "when": _short(item.published.astimezone(tz), lang),
         "top": item.score >= 9,
+        "thread": thread,
+        "thread_href": topic_href if thread and topic_href else "",
+        "primary": bool(primary_domains) and is_primary(item.url, primary_domains),
+        "others": [],
+        "cluster_head": "",
     }
+
+
+def cluster_items(items: Sequence[BriefingItem]) -> list[list[BriefingItem]]:
+    """Meldungen desselben Strangs als eine Gruppe; Reihenfolge wie items, die erste Meldung führt."""
+    groups: list[list[BriefingItem]] = []
+    by_thread: dict[str, list[BriefingItem]] = {}
+    for item in items:
+        if item.thread_id and item.thread_id in by_thread:
+            by_thread[item.thread_id].append(item)
+            continue
+        group = [item]
+        if item.thread_id:
+            by_thread[item.thread_id] = group
+        groups.append(group)
+    return groups
+
+
+def cluster_head(members: Sequence[BriefingItem], lang: str) -> str:
+    sources = len({m.source for m in members})
+    if sources >= 2:
+        return UI[lang]["cluster"].format(n=sources)
+    return UI[lang]["cluster_same"].format(n=len(members))
 
 
 def _podcast_view(item: PodcastItem, tz: ZoneInfo, lang: str) -> dict:
@@ -198,7 +280,10 @@ def version_for(generated_at: datetime) -> str:
 
 def _audio_view(audio: AudioEpisode, lang: str, audio_lang: str) -> dict:
     minutes = max(1, round(audio.seconds / 60))
+    heads = {"deepdive": "🔎 " + UI[lang]["deepdive"], "weekly": "🗓 " + UI[lang]["weekly"]}
     return {
+        "kind": audio.kind,
+        "head": heads.get(audio.kind, "▶ " + UI[lang]["listen"]),
         "src": audio.filename,
         "title": audio.title,
         "duration": UI[lang]["minutes"].format(n=minutes),
@@ -233,6 +318,18 @@ def _write(path: Path, text: str) -> None:
     path.write_text(text, encoding="utf-8", newline="\n")
 
 
+def make_env(template_dir: Path) -> Environment:
+    env = Environment(
+        loader=FileSystemLoader(str(template_dir)),
+        autoescape=True,
+        undefined=StrictUndefined,
+        trim_blocks=True,
+        lstrip_blocks=True,
+    )
+    env.filters["csp_hash"] = csp_hash
+    return env
+
+
 def render_site(
     cfg: Config,
     items: list[BriefingItem],
@@ -243,21 +340,54 @@ def render_site(
     static_dir: Path,
     podcasts: list[PodcastItem] | None = None,
     audio: AudioEpisode | None = None,
+    threads: dict[str, ThreadBadge] | None = None,
+    deepdives: list[AudioEpisode] | None = None,
+    keep_files: set[str] | None = None,
+    feed_url: str | None = None,
+    links: list[dict[str, str]] | None = None,
+    topic_ids: set[str] | None = None,
+    feedback_issue_url: str | None = None,
+    weekly_audio: AudioEpisode | None = None,
 ) -> str:
-    """Schreibt index.html, version.json, Manifest, Icons und ggf. MP3 nach out_dir. Rückgabe: Version."""
+    """Schreibt index.html, version.json, Manifest, Icons und ggf. MP3s nach out_dir. Rückgabe: Version.
+
+    keep_files: Folgen-Dateien aus dem Episodenarchiv, die in out_dir bleiben; alle anderen werden entfernt.
+    links: zusätzliche Navigation (Archiv, Wochenrückblick, Status); topic_ids: Stränge mit eigener Themenseite.
+    weekly_audio: heute erzeugte Wochenrückblick-Folge (Player oben, Datei nach out_dir).
+    """
     podcasts = podcasts or []
+    deepdives = deepdives or []
+    episodes = ([audio] if audio else []) + deepdives + ([weekly_audio] if weekly_audio else [])
+    threads = threads or {}
+    topic_ids = topic_ids or set()
     lang = cfg.language
     ui = UI[lang]
     tz = ZoneInfo(cfg.site.timezone)
     generated_utc = info.generated_at.astimezone(timezone.utc)
     version = version_for(generated_utc)
     local_now = generated_utc.astimezone(tz)
+    primary = cfg.quality.primary_domains if cfg.quality.primary_badge else ()
 
+    def view(item: BriefingItem) -> dict:
+        tid = item.thread_id or ""
+        return _item_view(item, tz, lang, threads.get(tid), primary_domains=primary,
+                          topic_href=f"thema/{tid}.html" if tid in topic_ids else "")
+
+    cards = cluster_items(items) if cfg.cluster.enabled else [[i] for i in items]
     groups = []
     for index, name in enumerate(cfg.categories, start=1):
-        members = [i for i in items if i.category == name]
+        members = [c for c in cards if c[0].category == name]
         if members:
-            groups.append({"anchor": f"k{index}", "name": name, "entries": [_item_view(i, tz, lang) for i in members]})
+            entries = []
+            for lead, *others in members:
+                entry = view(lead)
+                if others:
+                    entry["others"] = [view(o) for o in others]
+                    entry["cluster_head"] = cluster_head([lead, *others], lang)
+                entries.append(entry)
+            groups.append({
+                "anchor": f"k{index}", "name": name, "entries": entries, "count": sum(len(c) for c in members),
+            })
 
     items_line = _plural(ui["count"], len(items))
     if items:
@@ -266,14 +396,7 @@ def render_site(
         items_line += " · " + _plural(ui["episodes"], len(podcasts))
     models = ", ".join(dict.fromkeys(info.models))
 
-    env = Environment(
-        loader=FileSystemLoader(str(template_dir)),
-        autoescape=True,
-        undefined=StrictUndefined,
-        trim_blocks=True,
-        lstrip_blocks=True,
-    )
-    env.filters["csp_hash"] = csp_hash
+    env = make_env(template_dir)
     html = env.get_template("index.html.j2").render(
         lang=lang,
         ui=ui,
@@ -284,7 +407,8 @@ def render_site(
         items_line=items_line,
         groups=groups,
         podcasts=[_podcast_view(p, tz, lang) for p in podcasts],
-        audio=_audio_view(audio, lang, cfg.audio.language) if audio else None,
+        players=[_audio_view(a, lang, cfg.audio.language) for a in episodes],
+        feed_url=feed_url,
         notes=info.notes,
         empty_text=ui["empty"].format(min=cfg.filter.min_score),
         ai_note=ui["ai_note"].format(models=models) if models else "",
@@ -293,6 +417,10 @@ def render_site(
         ),
         failed=info.feeds_failed,
         dry_run=info.dry_run,
+        links=links or [],
+        feedback=cfg.feedback.enabled,
+        feedback_issue_url=feedback_issue_url or "",
+        today=local_now.date().isoformat(),
     )
 
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -304,14 +432,17 @@ def render_site(
         "items": len(items),
         "podcasts": len(podcasts),
         "audio_seconds": audio.seconds if audio else 0,
+        "deepdives": len(deepdives),
     }
     _write(out_dir / "version.json", json.dumps(version_doc) + "\n")
     _write(out_dir / "manifest.webmanifest", json.dumps(_manifest(cfg), ensure_ascii=False, indent=2) + "\n")
-    for old in out_dir.glob("briefing-*.mp3"):
-        old.unlink()
-    if audio:
+    keep = keep_files or set()
+    for old in out_dir.iterdir():
+        if old.is_file() and EPISODE_FILE.match(old.name) and old.name not in keep:
+            old.unlink()
+    for episode in episodes:
         # Dateiname mit Version: umgeht den 10-Minuten-Cache von GitHub Pages.
-        (out_dir / audio.filename).write_bytes(audio.data)
+        (out_dir / episode.filename).write_bytes(episode.data)
     for asset in sorted(static_dir.iterdir()):
         if asset.is_file():
             shutil.copy2(asset, out_dir / asset.name)

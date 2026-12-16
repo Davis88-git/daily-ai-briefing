@@ -1,10 +1,11 @@
 {% set css %}{% include "style.css" %}{% endset %}
 {% set js %}{% include "update-check.js" %}{% endset %}
+{% set fb_js %}{% if feedback %}{% include "feedback.js" %}{% endif %}{% endset %}
 <!doctype html>
 <html lang="{{ lang }}">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src {{ css|csp_hash }}; script-src {{ js|csp_hash }}; connect-src 'self'; img-src 'self'; media-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src {{ css|csp_hash }}; script-src {{ js|csp_hash }}{% if feedback %} {{ fb_js|csp_hash }}{% endif %}; connect-src 'self'; img-src 'self'; media-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="color-scheme" content="light dark">
 <meta name="theme-color" content="#f5f6fa" media="(prefers-color-scheme: light)">
@@ -22,6 +23,9 @@
 <link rel="icon" href="icon.svg" type="image/svg+xml">
 <link rel="icon" href="icon-192.png" sizes="192x192" type="image/png">
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
+{% if feed_url %}
+<link rel="alternate" type="application/rss+xml" title="{{ site.title }}" href="podcast.xml">
+{% endif %}
 <style>{{ css }}</style>
 </head>
 <body>
@@ -29,14 +33,22 @@
   <p class="kicker">{{ date_long }}</p>
   <h1>{{ site.title }}</h1>
   <p class="meta">{{ stamp }} · {{ items_line }}</p>
+{% if links %}
+  <nav class="links" aria-label="Navigation">
+{% for link in links %}
+    <a href="{{ link.href }}">{{ link.label }}</a>
+{% endfor %}
+  </nav>
+{% endif %}
 </header>
 {% if dry_run %}
 <div class="wrap"><p class="notice">{{ ui.dry_run }}</p></div>
 {% endif %}
-{% if audio %}
+{% if players or feed_url %}
 <div class="wrap">
-<section class="listen" aria-label="{{ ui.listen }}">
-  <p class="listen-head"><strong>▶ {{ ui.listen }}</strong> · {{ audio.duration }}</p>
+{% for audio in players %}
+<section class="listen{% if audio.kind != 'briefing' %} deepdive{% endif %}" aria-label="{{ audio.head }}">
+  <p class="listen-head"><strong>{{ audio.head }}</strong> · {{ audio.duration }}</p>
   <p class="listen-title">{{ audio.title }}</p>
   <audio controls preload="metadata" src="{{ audio.src }}" data-title="{{ audio.title }}"></audio>
   <p class="listen-note">{{ audio.note }}</p>
@@ -47,13 +59,17 @@
 {% endfor %}
   </details>
 </section>
+{% endfor %}
+{% if feed_url %}
+<p class="subscribe">📡 <a href="podcast.xml" type="application/rss+xml">{{ ui.subscribe }}</a> · {{ ui.subscribe_note }} <span class="feed-url">{{ feed_url }}</span></p>
+{% endif %}
 </div>
 {% endif %}
 {% if groups or podcasts %}
 <nav class="chips" aria-label="{{ ui.categories }}">
   <div class="wrap chip-row">
 {% for group in groups %}
-    <a class="chip" href="#{{ group.anchor }}">{{ group.name }} <span>{{ group.entries|length }}</span></a>
+    <a class="chip" href="#{{ group.anchor }}">{{ group.name }} <span>{{ group.count }}</span></a>
 {% endfor %}
 {% if podcasts %}
     <a class="chip" href="#podcasts">🎧 {{ ui.podcasts }} <span>{{ podcasts|length }}</span></a>
@@ -61,17 +77,46 @@
   </div>
 </nav>
 {% endif %}
+{% macro vote(item) %}
+      <p class="vote lift"><button type="button" data-vote="1" aria-pressed="false" aria-label="{{ ui.vote_up }}" title="{{ ui.vote_up }}">👍</button><button type="button" data-vote="-1" aria-pressed="false" aria-label="{{ ui.vote_down }}" title="{{ ui.vote_down }}">👎</button></p>
+{% endmacro %}
+{% macro fb_attrs(item) %}{% if feedback %} data-key="{{ item.key }}" data-title="{{ item.title }}" data-source="{{ item.source }}" data-category="{{ item.category }}" data-date="{{ today }}"{% endif %}{% endmacro %}
 <main class="wrap">
 {% for group in groups %}
   <section class="category" id="{{ group.anchor }}">
     <h2>{{ group.name }}</h2>
 {% for item in group.entries %}
-    <article class="card">
+    <article class="card"{{ fb_attrs(item) }}>
       <h3><a href="{{ item.url }}" rel="noreferrer">{{ item.title }}</a></h3>
-      <p class="byline">{{ item.source }} · <time datetime="{{ item.iso }}">{{ item.when }}</time>{% if item.top %} · <span class="badge">★ {{ ui.top }}</span>{% endif %}</p>
+      <p class="byline">{{ item.source }} · <time datetime="{{ item.iso }}">{{ item.when }}</time>{% if item.top %} · <span class="badge">★ {{ ui.top }}</span>{% endif %}{% if item.primary %} · <span class="primary">{{ ui.primary }}</span>{% endif %}</p>
+{% if item.thread %}
+{% if item.thread_href %}
+      <p class="thread"><a class="lift" href="{{ item.thread_href }}">{{ item.thread }}</a></p>
+{% else %}
+      <p class="thread">{{ item.thread }}</p>
+{% endif %}
+{% endif %}
 {% if item.summary %}
       <p class="summary">{{ item.summary }}</p>
 {% endif %}
+{% if item.others %}
+      <div class="cluster lift">
+        <p class="cluster-head">{{ item.cluster_head }}</p>
+        <ul>
+{% for other in item.others %}
+          <li{{ fb_attrs(other) }}>
+            <a href="{{ other.url }}" rel="noreferrer">{{ other.title }}</a>
+            <span class="byline">{{ other.source }} · <time datetime="{{ other.iso }}">{{ other.when }}</time>{% if other.top %} · <span class="badge">★ {{ ui.top }}</span>{% endif %}{% if other.primary %} · <span class="primary">{{ ui.primary }}</span>{% endif %}</span>
+{% if other.summary %}
+            <span class="cluster-summary">{{ other.summary }}</span>
+{% endif %}
+{% if feedback %}{{ vote(other) }}{% endif %}
+          </li>
+{% endfor %}
+        </ul>
+      </div>
+{% endif %}
+{% if feedback %}{{ vote(item) }}{% endif %}
     </article>
 {% endfor %}
   </section>
@@ -112,7 +157,16 @@
 {% if failed %}
   <p>{{ ui.failed }}: {{ failed|join(", ") }}</p>
 {% endif %}
+{% if feedback %}
+  <div class="feedback" id="feedback-bar" data-issue-url="{{ feedback_issue_url }}" data-count="{{ ui.feedback_count }}" data-site="{{ site.title }}">
+    <p>{{ ui.feedback_note }} <span id="feedback-count"></span></p>
+    <p><button type="button" id="feedback-export">{{ ui.feedback_export }}</button>{% if feedback_issue_url %} <button type="button" id="feedback-issue">{{ ui.feedback_issue }}</button>{% endif %} <button type="button" id="feedback-clear">{{ ui.feedback_clear }}</button></p>
+  </div>
+{% endif %}
 </footer>
 <script>{{ js }}</script>
+{% if feedback %}
+<script>{{ fb_js }}</script>
+{% endif %}
 </body>
 </html>

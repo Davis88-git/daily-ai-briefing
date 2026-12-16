@@ -1,0 +1,39 @@
+{% extends "page.html.j2" %}
+{% block content %}
+{% if search %}
+  <section class="category">
+    <h2><label for="search">{{ ui.search }}</label></h2>
+    <input class="search" id="search" type="search" autocomplete="off" placeholder="{{ ui.search_placeholder }}" data-index="../search-index.json" data-hits="{{ ui.search_hits }}" data-capped="{{ ui.search_capped }}" data-empty="{{ ui.search_empty }}" data-error="{{ ui.search_error }}">
+    <p class="hits" id="hits-status" aria-live="polite"></p>
+    <ul class="plain" id="hits"></ul>
+  </section>
+{% endif %}
+{% if weeks %}
+  <section class="category">
+    <h2>{{ ui.weeks }}</h2>
+    <ul class="plain">
+{% for week in weeks %}
+      <li><a href="{{ week.href }}">{{ week.label }}</a> <span class="muted">{{ week.range }}</span></li>
+{% endfor %}
+    </ul>
+  </section>
+{% endif %}
+  <section class="category">
+    <h2>{{ ui.days }}</h2>
+    <ul class="plain">
+{% for day in days %}
+      <li><a href="{{ day.href }}">{{ day.label }}</a> <span class="muted">{{ day.count }}</span></li>
+{% endfor %}
+    </ul>
+  </section>
+{% if topics %}
+  <section class="category">
+    <h2>{{ ui.topics }}</h2>
+    <ul class="plain">
+{% for topic in topics %}
+      <li><a href="{{ topic.href }}">{{ topic.title }}</a> <span class="muted">{{ topic.meta }}</span></li>
+{% endfor %}
+    </ul>
+  </section>
+{% endif %}
+{% endblock %}
