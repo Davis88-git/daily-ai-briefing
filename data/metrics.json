@@ -1,4 +1,5 @@
 {"version":1,
 "runs":[
-{"at":"2026-12-16T12:56:38Z","date":"2026-12-16","requests":2,"tts_requests":1,"models":["gemini-3.8-flash","gemini-3.8-flash-tts"],"feeds":27,"failed_feeds":["Dwarkesh Podcast","Latent Space"],"candidates":13,"checked":13,"items":6,"tts_seconds":190,"episode_bytes":1139616}
+{"at":"2026-12-16T12:56:38Z","date":"2026-12-16","requests":2,"tts_requests":1,"feeds":27,"candidates":13,"checked":13,"items":6,"tts_seconds":190,"episode_bytes":1139616,"models":["gemini-3.8-flash","gemini-3.8-flash-tts"],"failed_feeds":["Dwarkesh Podcast","Latent Space"]},
+{"at":"2026-12-17T04:00:58Z","date":"2026-12-17","requests":7,"tts_requests":1,"models":["gemini-3.8-flash","gemini-3.5-flash-lite","gemini-3.8-flash-tts"],"feeds":27,"failed_feeds":["Dwarkesh Podcast","Latent Space"],"candidates":80,"checked":80,"items":23,"tts_seconds":177,"episode_bytes":1065168}
 ]}
