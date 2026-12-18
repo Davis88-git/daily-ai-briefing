@@ -40,7 +40,7 @@
         <thead><tr>{% for column in ui.columns %}<th>{{ column }}</th>{% endfor %}</tr></thead>
         <tbody>
 {% for row in rows %}
-          <tr><td>{{ row.when }}{% if row.dry_run %} ({{ ui.dry_run }}){% endif %}</td><td>{{ row.requests }}</td><td>{{ row.tts }}</td><td>{{ row.feeds }}</td><td>{{ row.candidates }}</td><td>{{ row.checked }}</td><td>{{ row.stories }}</td><td>{{ row.audio }}</td><td>{{ row.models }}</td><td>{{ row.failed }}</td></tr>
+          <tr><td>{{ row.when }}{% if row.dry_run %} ({{ ui.dry_run }}){% endif %}</td><td>{{ row.requests }}</td><td>{{ row.tts }}</td><td>{{ row.feeds }}</td><td>{{ row.candidates }}</td><td>{{ row.checked }}</td><td>{{ row.stories }}</td><td>{{ row.audio }}</td><td>{{ row.length }}</td><td>{{ row.deepdive }}</td><td>{{ row.models }}</td><td>{{ row.failed }}</td></tr>
 {% endfor %}
         </tbody>
       </table>

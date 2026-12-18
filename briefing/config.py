@@ -104,6 +104,16 @@ class Host(_Strict):
 
 class BriefingAudio(_Strict):
     max_minutes: int = Field(8, ge=2, le=30)
+    words_per_article: int = Field(90, ge=30, le=300)       # Ziel = 150 + N × Artikel + 150 × Podcast-Folge
+    min_minutes: int = Field(5, ge=1, le=30)                # Untergrenze des Ziels …
+    min_articles: int = Field(8, ge=1, le=100)              # … ab so vielen Meldungen
+    max_tts_requests: int = Field(6, ge=1, le=30)           # Free-Tier-Schutz inkl. Wiederholungen
+
+    @model_validator(mode="after")
+    def _minutes(self) -> BriefingAudio:
+        if self.min_minutes > self.max_minutes:
+            raise ValueError("audio.briefing.min_minutes darf höchstens audio.briefing.max_minutes sein")
+        return self
 
 
 class Audio(_Strict):
@@ -111,11 +121,14 @@ class Audio(_Strict):
     language: Literal["de", "en"] = "en"
     briefing: BriefingAudio = Field(default_factory=BriefingAudio)
     words_per_minute: int = Field(150, ge=100, le=220)
+    # Mindestlänge: unter min_ratio × Ziel bis zu length_retries Nachbesserungs-Requests (Briefing und Deep Dive).
+    min_ratio: float = Field(0.8, gt=0, le=1)
+    length_retries: int = Field(2, ge=0, le=3)
     tts_model: str = "gemini-3.8-flash-tts"
     tts_fallback: str | None = "gemini-3.8-flash-lite-tts"
     max_words_per_request: int = Field(650, ge=100, le=1500)
     request_timeout_seconds: int = Field(180, ge=30, le=600)
-    time_budget_seconds: int = Field(600, ge=60, le=1800)
+    time_budget_seconds: int = Field(900, ge=60, le=1800)
     bitrate_kbps: Literal[32, 40, 48, 56, 64, 80, 96] = 48
     hosts: list[Host] = Field(
         default_factory=lambda: [
@@ -237,6 +250,10 @@ class Deepdive(_Strict):
     max_minutes: int = Field(20, ge=3, le=40)
     time_budget_seconds: int = Field(1200, ge=60, le=3600)
     max_tts_requests: int = Field(8, ge=1, le=30)
+    fulltext_max_articles: int = Field(8, ge=0, le=20)  # Volltext für heutige Meldungen + Timeline (0 = aus)
+    fulltext_chars: int = Field(3000, ge=200, le=8000)
+    fallback: bool = True                               # sonst: Strang/Meldung mit höchstem Score heute …
+    fallback_min_score: int = Field(8, ge=1, le=10)     # … ab diesem Score, auch ohne Vorgeschichte
 
     @model_validator(mode="after")
     def _minutes(self) -> Deepdive:
@@ -387,6 +404,13 @@ class Config(_Strict):
             )
         if self.scout.enabled and self.scout.max_shadow_articles_per_run > self.filter.max_articles_per_request:
             raise ValueError("scout.max_shadow_articles_per_run darf höchstens filter.max_articles_per_request sein")
+        if self.audio.enabled and self.audio.briefing.max_minutes * self.audio.words_per_minute > (
+            self.audio.briefing.max_tts_requests * self.audio.max_words_per_request
+        ):
+            raise ValueError(
+                "audio.briefing.max_minutes × audio.words_per_minute passt nicht in "
+                "audio.briefing.max_tts_requests × audio.max_words_per_request"
+            )
         if self.deepdive.enabled:
             if not (self.audio.enabled and self.archive.enabled and self.episodes.enabled):
                 raise ValueError("deepdive.enabled erfordert audio.enabled, archive.enabled und episodes.enabled")

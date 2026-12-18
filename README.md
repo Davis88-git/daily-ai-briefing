@@ -19,10 +19,13 @@ Auslöser: Cron 04:17 UTC (GitHub) und/oder externer Cron (cron-job.org, empfohl
                ─► Gemini: 1 Batch-Request (ab 81 Kandidaten 2) → je ID: relevance_score, category, summary
                   (+ thread_id bzw. new_thread_title: Zuordnung zu einem Themenstrang, im selben Request)
                ─► Podcasts mit Transkript (optional): 1 weiterer Request → je Folge: Score, Zusammenfassung, Kernaussagen
-               ─► Deep Dive (optional): Strang mit viel Bewegung heute (Auswahl ohne KI) → Skript aus Timeline +
-                  heutigen Meldungen (1 Request) → Gemini-TTS (höchstens max_tts_requests) → MP3
+               ─► Deep Dive (optional): Strang mit viel Bewegung heute, sonst Fallback auf den höchsten Score heute
+                  (Auswahl ohne KI) → Volltext-Auszüge der heutigen Meldungen + Timeline-Quellen (kein Request) →
+                  Skript (1 Request, bei < 80 % der Mindestlänge bis zu 2 Nachbesserungen) → Gemini-TTS
+                  (höchstens max_tts_requests) → MP3
                ─► Hörfassung (optional): Dialog-Skript inkl. Vorgeschichte der Stränge und Verweis auf den Deep Dive
-                  (1 Request) → Gemini-TTS mit 2 Stimmen (je ~4–5 Min. 1 Request) → MP3
+                  (1 Request, bei < 80 % des Wortziels bis zu 2 Nachbesserungen) → Gemini-TTS mit 2 Stimmen
+                  (je ~4–5 Min. 1 Request) → MP3
                   (Volltext, optional: Auszüge der Top-N Artikel fließen als Kontext in beide Skripte – kein Request)
                ─► Wochenrückblick (optional, am Stichtag, 1×/Kalenderwoche): Stränge + Meldungen der letzten 7 Tage aus
                   data/archive.json → 1 Request → Themen, Entwicklungslinien, Takeaways (data/weekly.json)
@@ -138,7 +141,16 @@ Alles Fachliche steht in `config.yaml` und wird beim Laden validiert (Tippfehler
   Abschalten: `podcasts.enabled: false`. Ob ein Podcast Transkripte liefert: im Feed nach `podcast:transcript` suchen.
 - **Hörfassung:** Abschnitt `audio` – Gemini schreibt aus genau den Meldungen und Podcast-Kernaussagen der Seite
   einen Dialog für zwei Moderatoren (`hosts`, Stimmen aus der Gemini-TTS-Liste), `gemini-3.8-flash-tts` vertont
-  ihn (Free Tier). Länge nach Themenlage, höchstens `audio.briefing.max_minutes` (Standard 8); Sprache
+  ihn (Free Tier). Länge nach Themenlage: Ziel = 150 + `briefing.words_per_article` (90) × Meldungen + 150 ×
+  Podcast-Folgen Wörter, ab `briefing.min_articles` (8) Meldungen mindestens `briefing.min_minutes` (5 Min.),
+  höchstens `audio.briefing.max_minutes` (Code-Standard 8, `config.yaml`: 12) – bei 14 Meldungen ≈ 1410 Wörter
+  ≈ 9,5 Min. Der Prompt nennt Ziel, Mindestwörter und ein Wortbudget je Meldung. **Mindestlänge:** Liegt das Skript
+  unter `audio.min_ratio` (0,8) × Ziel, schickt der Lauf bis zu `audio.length_retries` (2) Nachbesserungs-Requests
+  mit demselben Material und dem bisherigen Skript (Auftrag: vertiefen – Hintergrund, Einordnung, Zusammenhänge,
+  Folgen für die Zielgruppe; nichts erfinden, Unbekanntes benennen). Behalten wird das längste gültige Skript,
+  gekappt auf die Obergrenze; scheitert eine Nachbesserung, gilt das bisherige Skript. Vertonung höchstens
+  `briefing.max_tts_requests` (6) TTS-Requests inkl. Wiederholungen in `time_budget_seconds` (900). Log und
+  Step Summary zeigen je Folge Ist/Ziel in Wörtern und Minuten sowie die Zahl der Nachbesserungen. Sprache
   `audio.language` (unabhängig von der Seite, gilt auch für den Podcast-Feed). Gibt es heute einen Deep Dive,
   verweist das Briefing beim betreffenden Thema mit einem Satz darauf – nur wenn der Deep Dive tatsächlich
   erzeugt wurde (er entsteht deshalb vor dem Briefing). Auf der Seite oben als Player mit aufklappbarem
@@ -149,18 +161,28 @@ Alles Fachliche steht in `config.yaml` und wird beim Laden validiert (Tippfehler
   `min_items_today` Meldungen **oder** eine Meldung mit Score ≥ `min_max_score` (Wendepunkt), insgesamt
   mindestens `min_timeline_entries` Meldungen (Vorgeschichte aus `archive.json`) und wurde nicht innerhalb von
   `cooldown_days` schon vertont (vermerkt in `data/episodes.json`, `deepdive_log`). Vorrang: mehr Meldungen heute,
-  dann Score-Summe, Max-Score, Länge der Timeline. Gemini erhält Strang-Titel, die komplette gespeicherte
-  Timeline (Datum, Quelle, Titel, Kernaussage) und die heutigen Meldungen mit Zusammenfassung – Artikel-Volltext
-  nur als Auszug, wenn `quality.fulltext_top_n` > 0 – und baut daraus Hintergrund, Chronologie, Einordnung und offene Fragen, ohne etwas zu
-  ergänzen. Vertonung mit eigenem Zeitbudget `time_budget_seconds` (1200) und höchstens `max_tts_requests` (8)
-  TTS-Requests inkl. Wiederholungen. Scheitert etwas, entfällt nur der Deep Dive (Warnung + Hinweis auf der
-  Seite); Briefing und Seite erscheinen trotzdem. Braucht `audio`, `archive` und `episodes`.
-  Abschalten: `deepdive.enabled: false` (nur das Briefing wie bisher).
+  dann Score-Summe, Max-Score, Länge der Timeline. **Fallback** (`fallback: true`): Erfüllt kein Strang die
+  Schwellen, nimmt der Lauf den Strang bzw. die Einzelmeldung mit der höchsten Gewichtung heute (Score-Summe, dann
+  Max-Score; Max-Score ≥ `fallback_min_score`, Standard 8) – ohne Mindest-Vorgeschichte, aber mit Cooldown. Eine
+  Meldung ohne Strang bekommt einen Ad-hoc-Plan (`thread_id` = Slug des Titels; Cooldown und `deepdive_log` laufen
+  über diese ID). Entsteht kein Deep Dive, steht der Grund (welche Schwelle je Strang verfehlt wurde, Fallback-Score,
+  Cooldown oder Fehler) im Log, in der Step Summary, in `metrics.json` (`deepdive_skipped_reason`) und auf
+  `status.html`. **Material:** Gemini erhält Strang-Titel, die komplette gespeicherte Timeline (Datum, Quelle, Titel,
+  Kernaussage), die heutigen Meldungen mit Zusammenfassung und `fulltext_excerpt`-Auszüge: für alle heutigen
+  Meldungen des Strangs und die URLs der Timeline (neueste zuerst), höchstens `fulltext_max_articles` (8) Quellen à
+  `fulltext_chars` (3000) Zeichen, über den SSRF-geschützten Abruf (einzelne Fehlschläge werden übersprungen). Daraus
+  baut das Skript Hintergrund, Chronologie, Einordnung und offene Fragen mit Wortbudget je Abschnitt, ohne etwas zu
+  ergänzen (keine Google-Suche: Fundstellen wären nicht prüfbar). Mindestlänge wie beim Briefing (Ziel für
+  `min_ratio`: `min_minutes`); bleibt das Material trotz Nachbesserungen dünn, richtet sich die Länge danach statt
+  künstlich zu strecken (Warnung im Log). Vertonung mit eigenem Zeitbudget `time_budget_seconds` (1200) und
+  höchstens `max_tts_requests` (8) TTS-Requests inkl. Wiederholungen. Scheitert etwas, entfällt nur der Deep Dive
+  (Warnung + Hinweis auf der Seite); Briefing und Seite erscheinen trotzdem. Braucht `audio`, `archive` und
+  `episodes`. Abschalten: `deepdive.enabled: false` (nur das Briefing wie bisher).
 - **Episodenarchiv & Podcast-Feed:** Abschnitt `episodes` – `data/episodes.json` führt alle Folgen (ID, Art
   `briefing`/`deepdive`/`weekly`, Titel, Datum, Strang, Datei, Bytes, Sekunden, Beschreibung, Transkript-Kurzfassung).
   Die MP3s und Transkripte (`.txt`) liegen dauerhaft als Assets am GitHub-Release `episodes`; der Workflow legt
   sie vor jedem Lauf zurück nach `dist/`, lädt neue hoch und löscht abgelaufene. Aufbewahrung `retention_days`
-  (60), Größenlimit `max_total_mb` (300; älteste zuerst; Pages erlaubt max. 1 GB). Bei ~3 MB Briefing + ~7 MB
+  (60), Größenlimit `max_total_mb` (300; älteste zuerst; Pages erlaubt max. 1 GB). Bei ~3–4 MB Briefing + ~5–7 MB
   Deep Dive je Tag greift meist das Größenlimit (~30–60 Tage). `dist/podcast.xml` (RSS 2.0 + iTunes-Tags,
   `podcast:transcript`) enthält Briefing, Deep Dives („Deep Dive: …“) und ggf. Wochenrückblicke, Enclosures mit absoluter URL aus
   `site.base_url` bzw. der Pages-URL. Abschalten: `episodes.enabled: false` (nur die heutige MP3, kein Feed).
@@ -219,8 +241,11 @@ Alles Fachliche steht in `config.yaml` und wird beim Laden validiert (Tippfehler
   abgeschickt wird es erst dort per Klick. Die Seite selbst sendet nichts.
 - **Betriebsübersicht:** Abschnitt `metrics` – `data/metrics.json` speichert je erfolgreichem Lauf kompakt
   Zeitpunkt, Text- und TTS-Requests (inkl. Wiederholungen), Modelle, Quellen, ausgefallene Feeds, Kandidaten,
-  Bewertete, Meldungen, Audio-Sekunden und Folgen-Bytes (rollierend `retention_days`, höchstens 6 Läufe je Tag).
-  `status.html` zeigt Warnungen, Sparklines (Inline-SVG, keine Bibliothek) und die letzten Läufe. Warnung (Step-Summary
+  Bewertete, Meldungen, Audio-Sekunden und Folgen-Bytes (rollierend `retention_days`, höchstens 6 Läufe je Tag),
+  dazu je Art (`briefing`/`deepdive`) `script_words`, `target_words` und `length_retries` sowie
+  `deepdive_skipped_reason`, wenn kein Deep Dive entstand.
+  `status.html` zeigt Warnungen, Sparklines (Inline-SVG, keine Bibliothek) und die letzten Läufe (inkl. Skriptlänge
+  Ist/Ziel und Deep-Dive-Status bzw. Grund). Warnung (Step-Summary
   und Annotation), wenn ein Feed an `feed_outage_days` Lauftagen in Folge ausfällt oder die Requests des Tages
   `warn_ratio` von `max_requests_per_day` bzw. `max_tts_requests_per_day` erreichen (Limits selbst aus AI Studio
   übernehmen; gezählt wird je Kalendertag in `site.timezone`, Google setzt die Quote um Mitternacht Pacific Time
@@ -314,7 +339,12 @@ Hauptlauf (täglich)
   Modellen bricht der Lauf ab; ein zweiter Termin beim externen Auslöser (z. B. 07:00) holt das Briefing nach.
 - `HTTP 404 NOT_FOUND` beim Modell – Modell-ID in `config.yaml` prüfen (Fallback greift automatisch).
 - Deep Dive fehlt („konnte heute nicht erzeugt werden“) – meist TTS-Limit (429) oder Zeitbudget; Briefing und
-  Seite sind davon nicht betroffen. Bei häufigem Auftreten `deepdive.max_minutes` senken.
+  Seite sind davon nicht betroffen. Bei häufigem Auftreten `deepdive.max_minutes` senken. Ohne Hinweis auf der
+  Seite: Grund in der Step Summary („kein Deep Dive: …“) bzw. auf `status.html` – z. B. alle Stränge mit zu wenig
+  Bewegung und höchster Score unter `deepdive.fallback_min_score`, oder alle Kandidaten im Cooldown.
+- Folge deutlich kürzer als das Ziel – Step Summary/Log zeigen Ist/Ziel und Nachbesserungen. Bleibt sie trotz
+  `audio.length_retries` kurz, war das Material dünn (Log: „Länge richtet sich nach dem Material“) oder die
+  Nachbesserung scheiterte (Warnung, z. B. 429) – dann gilt das erste Skript.
 - Warnung „Upload fehlgeschlagen“ / „Podcast-Folgen konnten nicht wiederhergestellt werden“ – Release
   `episodes` bzw. Workflow-Rechte (Schritt 5) prüfen; die Seite erscheint trotzdem.
 - `HTTP 400 API key not valid` – Secret `GEMINI_API_KEY` neu setzen.
@@ -387,11 +417,29 @@ Deep Dives (mit `weekly.audio: true` auch Wochenrückblicke); er ist mit `itunes
 
 - 0 €: GitHub Actions/Pages sind für öffentliche Repos kostenlos, Gemini läuft im Free Tier ohne Billing.
 - **Free Tier und Audio:** Die TTS-Modelle haben niedrige Free-Tier-Limits (Requests pro Minute und pro Tag,
-  siehe AI Studio → Rate limits). Je Lauf: Briefing ≈ 2 TTS-Requests, Deep Dive ≈ 4–5 (höchstens
-  `deepdive.max_tts_requests` inkl. Wiederholungen), dazu je 1 Text-Request für die Skripte. Manuelle
-  Zusatzläufe verbrauchen dasselbe Kontingent; bei 429 entfällt zuerst der Deep Dive bzw. die Hörfassung.
-  Der Wochenrückblick kostet 1 Text-Request pro Woche (mit `weekly.audio` zusätzlich höchstens
-  `weekly.max_tts_requests`); Archiv, Suche, Cluster, Primärquelle, Feedback, Volltext und Status kommen ohne Request aus.
+  siehe AI Studio → Rate limits). Manuelle Zusatzläufe verbrauchen dasselbe Kontingent; bei 429 entfällt zuerst
+  der Deep Dive bzw. die Hörfassung. Der Wochenrückblick kostet 1 Text-Request pro Woche (mit `weekly.audio`
+  zusätzlich höchstens `weekly.max_tts_requests`); Archiv, Suche, Cluster, Primärquelle, Feedback, Volltext und
+  Status kommen ohne Request aus.
+- **Quota-Rechnung je Tageslauf** (ohne Fehler-Wiederholungen; TTS-Requests = Skriptwörter ÷
+  `max_words_per_request` 650, aufgerundet):
+
+  | | vorher | jetzt (typisch) | jetzt (Obergrenze) |
+  |---|---|---|---|
+  | Text: Bewertung | 1 (ab 81 Kandidaten 2) | 1–2 | 2 |
+  | Text: Podcasts | 1 | 1 | 1 |
+  | Text: Briefing-Skript | 1 | 1–2 | 3 (1 + `length_retries`) |
+  | Text: Deep-Dive-Skript | 0–1 (selten) | 1–2 (fast täglich, Fallback) | 3 |
+  | **Text gesamt** | **3–4** | **4–7** | **9** (+1 Wochenrückblick) |
+  | TTS: Briefing | 2 (≤ 8 Min. ≈ 1200 Wörter) | 2–3 (9–12 Min. ≈ 1400–1800 Wörter) | 6 (`briefing.max_tts_requests`) |
+  | TTS: Deep Dive | 0–5 (selten) | 3–5 (12–20 Min. ≈ 1800–3000 Wörter) | 8 (`deepdive.max_tts_requests`) |
+  | **TTS gesamt** | **2–7** | **5–8** | **14** |
+
+  Jeder Nachbesserungs-Request versucht Primär- und Fallback-Modell je einmal (höchstens 2 Requests je Runde);
+  die regulären Skript-Requests wiederholen wie bisher. Die Obergrenzen passen zu `metrics.max_requests_per_day`
+  (20) und `metrics.max_tts_requests_per_day` (15); die tatsächlichen Free-Tier-Limits selbst in AI Studio prüfen
+  und dort eintragen. Weniger Verbrauch: `audio.length_retries: 0`, `deepdive.fallback: false` oder
+  `audio.briefing.max_minutes` senken.
 - **Nutzungsbedingungen:** Laut [Gemini-API-Bedingungen](https://ai.google.dev/gemini-api/terms) gilt:
   „You may use only Paid Services when making API Clients available to users in the European Economic Area,
   Switzerland, or the United Kingdom.“ Ob eine statische Seite mit KI-Zusammenfassungen für Leser im EWR darunter
@@ -418,8 +466,9 @@ Deep Dives (mit `weekly.audio: true` auch Wochenrückblicke); er ist mit `itunes
   `briefing-feedback`: Artikel-ID, Bewertung, Titel, Quelle, Kategorie, Datum). Die Seite überträgt nichts; Export und
   Issue-Link wirken erst nach Klick, das Issue ist öffentlich (öffentliches Repo) und wird erst auf GitHub abgeschickt.
   „Löschen“ bzw. Browserdaten löschen entfernt alles. Keine Cookies, kein Tracking.
-- **Volltext-Abruf:** nur für die Top-N Meldungen (`quality.fulltext_top_n`), über den SSRF-geschützten Abruf
-  (wie beim Quellen-Scout) mit Größenlimit; der Auszug geht als markierte Daten in den ohnehin stattfindenden
+- **Volltext-Abruf:** nur für die Top-N Meldungen (`quality.fulltext_top_n`) und für die Quellen des Deep Dives
+  (`deepdive.fulltext_max_articles`), über den SSRF-geschützten Abruf (wie beim Quellen-Scout) mit Größenlimit; der
+  Auszug geht als markierte Daten in den ohnehin stattfindenden
   Skript-Request, erscheint nie auf der Seite und wird nicht gespeichert.
 - **Zusatzseiten:** Archiv-, Themen-, Wochen- und Statusseiten haben dieselbe CSP (`script-src 'none'` bzw. nur der
   Hash des Such-Scripts), alle Texte laufen durch Autoescaping, Links nur `http(s)`.
@@ -430,8 +479,10 @@ Deep Dives (mit `weekly.audio: true` auch Wochenrückblicke); er ist mit `itunes
   Bewertungs-Prompt): nicht klein genug – bräuchte Issue-Rechte im Hauptworkflow, Parsing fremder Issue-Texte
   (Prompt-Injection) und Regeln gegen Manipulation. Mögliche Erweiterung: eigener Workflow, der nur Issues mit Label
   `feedback` vom Repo-Owner liest, je Quelle/Kategorie zählt und eine kleine Zusammenfassung committet.
-- **Volltext in der Bewertung** (zweiter Request) und Volltext für alle Meldungen (Laufzeit, Fairness gegenüber
-  Seiten mit Paywall/Bot-Schutz).
+- **Volltext in der Bewertung** (zweiter Request) und Volltext für alle Meldungen des Briefings (Laufzeit, Fairness
+  gegenüber Seiten mit Paywall/Bot-Schutz); der Deep Dive lädt nur die Quellen seines einen Themas.
+- **Google-Suche (Grounding) im Deep-Dive-Skript:** zusammen mit strukturierter Ausgabe nicht verlässlich und die
+  Fundstellen wären nicht prüfbar – das Skript nutzt nur gelieferte Fakten.
 - **Serverseitige Suche** oder Such-Bibliotheken: die Suche bleibt eine einfache Teilwortsuche im Browser.
 - **Metriken abgebrochener Läufe** (Exit ≠ 0): ohne Commit nicht persistierbar; dafür gibt es die Actions-E-Mail.
 - **Eigener Workflow für den Wochenrückblick:** er läuft im Tageslauf mit (kein zweiter Commit-Pfad, keine Konflikte).

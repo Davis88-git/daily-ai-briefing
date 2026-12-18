@@ -54,6 +54,8 @@ class HistoryEntry:
     source: str
     headline: str
     point: str
+    url: str = ""
+    key: str = ""
 
 
 @dataclass(frozen=True)
@@ -223,7 +225,7 @@ class ArchiveStore:
         summaries = {(d, str(e.get("key"))): str(e.get("summary") or "") for d, es in self.days.items() for e in es}
         return [
             HistoryEntry(e.date, (today - date.fromisoformat(e.date)).days, e.source, e.headline,
-                         summaries.get((e.date, e.key)) or e.headline)
+                         summaries.get((e.date, e.key)) or e.headline, e.url, e.key)
             for e in thread.timeline
         ]
 

@@ -69,7 +69,11 @@ PAGE_UI = {
         "no_runs": "Noch keine Läufe erfasst.",
         "series": {"requests": "Text-Requests/Tag", "tts_requests": "TTS-Requests/Tag", "items": "Meldungen",
                    "candidates": "Neue Kandidaten", "audio": "Audio-Minuten/Tag", "failed": "Feed-Ausfälle"},
-        "columns": ("Lauf", "Text", "TTS", "Quellen", "Kand.", "Bewertet", "Meld.", "Audio", "Modelle", "Ausfälle"),
+        "columns": ("Lauf", "Text", "TTS", "Quellen", "Kand.", "Bewertet", "Meld.", "Audio", "Skript Ist/Ziel (Wörter)",
+                    "Deep Dive", "Modelle", "Ausfälle"),
+        "kinds": {"briefing": "Briefing", "deepdive": "Deep Dive"},
+        "retries": "{n}× nachgebessert",
+        "deepdive_ok": "erzeugt",
         "dry_run": "Testlauf",
         "transcript": "Transkript",
         "page_stamp": "Erzeugt: {stamp}",
@@ -106,7 +110,11 @@ PAGE_UI = {
         "no_runs": "No runs recorded yet.",
         "series": {"requests": "Text requests/day", "tts_requests": "TTS requests/day", "items": "Stories",
                    "candidates": "New candidates", "audio": "Audio minutes/day", "failed": "Feed failures"},
-        "columns": ("Run", "Text", "TTS", "Sources", "Cand.", "Checked", "Stories", "Audio", "Models", "Failures"),
+        "columns": ("Run", "Text", "TTS", "Sources", "Cand.", "Checked", "Stories", "Audio", "Script actual/target (words)",
+                    "Deep dive", "Models", "Failures"),
+        "kinds": {"briefing": "Briefing", "deepdive": "Deep dive"},
+        "retries": "{n}× expanded",
+        "deepdive_ok": "created",
         "dry_run": "dry run",
         "transcript": "Transcript",
         "page_stamp": "Generated: {stamp}",
@@ -350,6 +358,23 @@ def render_weekly(
     _prune_dir(out_dir / WEEK_DIR, WEEK_FILE, {f"{w['week']}.html" for w in ordered})
 
 
+def _length_cell(run: dict, ui: dict) -> str:
+    """„Briefing 1170/1200 (1× nachgebessert) · Deep Dive 2100/1800“ aus metrics.json (ältere Läufe: leer)."""
+    words, targets, retries = (run.get(name) or {} for name in ("script_words", "target_words", "length_retries"))
+    parts = []
+    for kind, label in ui["kinds"].items():
+        if kind in targets:
+            extra = f" ({ui['retries'].format(n=retries[kind])})" if retries.get(kind) else ""
+            parts.append(f"{label} {words.get(kind, 0)}/{targets[kind]}{extra}")
+    return " · ".join(parts)
+
+
+def _deepdive_cell(run: dict, ui: dict) -> str:
+    if "deepdive" in (run.get("target_words") or {}):
+        return ui["deepdive_ok"]
+    return run.get("deepdive_skipped_reason") or ""
+
+
 def render_status(
     cfg: Config, runs: Sequence[dict], warnings: Sequence[str], *, out_dir: Path, template_dir: Path, now: datetime,
 ) -> None:
@@ -381,6 +406,7 @@ def render_status(
             "requests": run["requests"], "tts": run["tts_requests"],
             "feeds": f"{run['feeds'] - len(run['failed_feeds'])}/{run['feeds']}", "candidates": run["candidates"],
             "checked": run["checked"], "stories": run["items"], "audio": f"{run['tts_seconds'] // 60}:{run['tts_seconds'] % 60:02d}",
+            "length": _length_cell(run, ui), "deepdive": _deepdive_cell(run, ui),
             "models": ", ".join(run["models"]), "failed": ", ".join(run["failed_feeds"]),
         })
     outages = sorted(feed_outages(real, cfg.metrics.feed_outage_days).items())

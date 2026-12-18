@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import os
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
@@ -13,13 +13,17 @@ from .config import Metrics as MetricsConfig
 
 VERSION = 1
 MAX_RUNS_PER_DAY = 6
+MAX_REASON_CHARS = 300
 _FIELDS = ("requests", "tts_requests", "feeds", "candidates", "checked", "items", "tts_seconds", "episode_bytes")
+# Je Art (briefing/deepdive): Skriptlänge, Ziel und Nachbesserungen; nur vorhanden, wenn erfasst.
+_LENGTH_FIELDS = ("script_words", "target_words", "length_retries")
 
 
 def run_entry(
     *, now: datetime, today: date, requests: int, tts_requests: int, models: Sequence[str], feeds: int,
     failed_feeds: Sequence[str], candidates: int, checked: int, items: int, tts_seconds: int, episode_bytes: int,
-    dry_run: bool = False,
+    dry_run: bool = False, script_words: Mapping[str, int] | None = None, target_words: Mapping[str, int] | None = None,
+    length_retries: Mapping[str, int] | None = None, deepdive_skipped_reason: str = "",
 ) -> dict:
     entry = {
         "at": now.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), "date": today.isoformat(),
@@ -27,6 +31,11 @@ def run_entry(
         "failed_feeds": sorted(set(failed_feeds)), "candidates": candidates, "checked": checked, "items": items,
         "tts_seconds": tts_seconds, "episode_bytes": episode_bytes,
     }
+    for name, values in zip(_LENGTH_FIELDS, (script_words, target_words, length_retries)):
+        if values:
+            entry[name] = {str(k): int(v) for k, v in sorted(values.items())}
+    if deepdive_skipped_reason:
+        entry["deepdive_skipped_reason"] = deepdive_skipped_reason[:MAX_REASON_CHARS]
     if dry_run:
         entry["dry_run"] = True
     return entry
@@ -39,6 +48,11 @@ def _run(raw: dict) -> dict:
         entry[name] = int(raw.get(name) or 0)
     entry["models"] = [str(m) for m in raw.get("models") or []]
     entry["failed_feeds"] = [str(f) for f in raw.get("failed_feeds") or []]
+    for name in _LENGTH_FIELDS:
+        if raw.get(name):
+            entry[name] = {str(k): int(v) for k, v in sorted(dict(raw[name]).items())}
+    if raw.get("deepdive_skipped_reason"):
+        entry["deepdive_skipped_reason"] = str(raw["deepdive_skipped_reason"])[:MAX_REASON_CHARS]
     if raw.get("dry_run"):
         entry["dry_run"] = True
     return entry

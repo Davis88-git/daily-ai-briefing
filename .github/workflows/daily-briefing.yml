@@ -54,7 +54,7 @@ jobs:
     needs: check
     if: needs.check.outputs.run == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 70   # Bewertung + Briefing-Audio (≤ 10 Min.) + Deep Dive (≤ 20 Min.) + ggf. Wochenrückblick-Audio (≤ 15 Min.)
+    timeout-minutes: 80   # Bewertung + Skripte inkl. Nachbesserungen + Briefing-Audio (≤ 15 Min.) + Deep Dive (≤ 20 Min.) + ggf. Wochenrückblick-Audio (≤ 15 Min.)
     permissions:
       contents: write   # Commit von data/*.json und Release-Assets der Podcast-Folgen
     env:

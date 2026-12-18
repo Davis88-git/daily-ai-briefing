@@ -14,9 +14,9 @@ from typing import Any
 from zoneinfo import ZoneInfo
 
 from .archive import ArchiveStore
-from .audio import AudioEpisode, DeepDiveRef, make_episode, mock_episode
+from .audio import AudioEpisode, DeepDiveRef, length_line, make_episode, mock_episode
 from .config import Config, ConfigError, load_config
-from .deepdive import DeepDivePlan, make_deepdive, mock_deepdive, select_deepdives
+from .deepdive import DeepDivePlan, choose_deepdives, make_deepdive, mock_deepdive
 from .episodes import EpisodeIndex, entry_for, write_transcript
 from .feeds import fetch_all, select_candidates
 from .llm import USAGE, LLMError, assess, digest_podcasts, make_client, mock_assess, mock_digest
@@ -164,8 +164,10 @@ def weekly_step(
 
 
 DESCRIPTIONS = {
-    "de": ("Heute: ", "Deep Dive: {story} – {n} Meldungen seit {since}. Hintergrund, Chronologie, Einordnung und offene Fragen."),
-    "en": ("Today: ", "Deep dive: {story} – {n} stories since {since}. Background, timeline, analysis and open questions."),
+    "de": ("Heute: ", "Deep Dive: {story} – {n} Meldungen seit {since}. Hintergrund, Chronologie, Einordnung und offene Fragen.",
+           "Deep Dive: {story}. Hintergrund, Einordnung und offene Fragen."),
+    "en": ("Today: ", "Deep dive: {story} – {n} stories since {since}. Background, timeline, analysis and open questions.",
+           "Deep dive: {story}. Background, analysis and open questions."),
 }
 
 
@@ -175,8 +177,24 @@ def describe_briefing(items: list, podcast_items: list, lang: str) -> str:
 
 
 def describe_deepdive(plan: DeepDivePlan, lang: str) -> str:
+    if len(plan.timeline) < 2:
+        return DESCRIPTIONS[lang][2].format(story=plan.story)
     since = plan.timeline[0].date if plan.timeline else ""
     return DESCRIPTIONS[lang][1].format(story=plan.story, n=len(plan.timeline), since=since)
+
+
+def length_stats(episodes: list[AudioEpisode]) -> tuple[dict[str, int], dict[str, int], dict[str, int]]:
+    """Wörter, Ziel und Nachbesserungen je Art (briefing/deepdive) für metrics.json."""
+    words: dict[str, int] = {}
+    targets: dict[str, int] = {}
+    retries: dict[str, int] = {}
+    for episode in episodes:
+        if not episode.target_words:
+            continue
+        words[episode.kind] = words.get(episode.kind, 0) + episode.script_words
+        targets[episode.kind] = targets.get(episode.kind, 0) + episode.target_words
+        retries[episode.kind] = retries.get(episode.kind, 0) + episode.length_retries
+    return words, targets, retries
 
 
 def describe_weekly(review: dict, lang: str) -> str:
@@ -336,19 +354,31 @@ def run(args: argparse.Namespace) -> int:
 
     # Deep Dives vor dem Briefing: es verweist nur auf tatsächlich erzeugte Folgen.
     deepdives: list[tuple[DeepDivePlan, AudioEpisode]] = []
-    if cfg.deepdive.enabled and archive is not None and episode_index is not None and items:
+    deepdive_skipped = ""
+    if not cfg.deepdive.enabled:
+        deepdive_skipped = "deaktiviert (deepdive.enabled: false)"
+    elif archive is None or episode_index is None:
+        deepdive_skipped = "Archiv bzw. Episodenarchiv nicht verfügbar"
+    elif not items:
+        deepdive_skipped = "keine Meldungen auf der Seite"
+    else:
         try:
-            plans = select_deepdives(items, archive, episode_index.deepdive_log, cfg, today)
+            selection = choose_deepdives(items, archive, episode_index.deepdive_log, cfg, today)
+            plans, deepdive_skipped = selection.plans, selection.skipped_reason
         except Exception as exc:
             log.warning("Deep-Dive-Auswahl fehlgeschlagen: %s", exc, exc_info=True)
-            plans = []
-        log.info("Deep Dive: %s", ", ".join(p.thread_id for p in plans) or "kein Strang erfüllt die Kriterien")
+            plans, deepdive_skipped = [], f"Auswahl fehlgeschlagen: {exc}"
+        if plans:
+            log.info("Deep Dive: %s", ", ".join(f"{p.thread_id}{' (Fallback)' if p.fallback else ''}" for p in plans))
+        else:
+            log.info("Deep Dive: keiner – %s", deepdive_skipped)
+        failures = []
         for plan in plans:
             if args.dry_run:
                 deepdives.append((plan, mock_deepdive(plan, cfg, version_for(now))))
                 continue
             try:
-                episode, dd_models = make_deepdive(plan, cfg, version_for(now), client=client)
+                episode, dd_models = make_deepdive(plan, cfg, version_for(now), client=client, download=safe_download)
                 deepdives.append((plan, episode))
                 models.extend(dd_models)
             except Exception as exc:
@@ -356,7 +386,11 @@ def run(args: argparse.Namespace) -> int:
                 log.warning("Deep Dive übersprungen (%s): %s", plan.thread_id, exc, exc_info=not isinstance(exc, LLMError))
                 annotate("warning", f"Deep Dive übersprungen ({plan.thread_id}): {exc}"[:500])
                 notes.append(f"🔎 Der Deep Dive zu „{plan.story}“ konnte heute nicht erzeugt werden.")
-    refs = [DeepDiveRef(plan.thread_id, plan.story) for plan, _ in deepdives]
+                failures.append(f"Erzeugung fehlgeschlagen ({plan.thread_id}): {exc}")
+        if not deepdives and failures:
+            deepdive_skipped = "; ".join(failures)
+    refs = [DeepDiveRef(plan.thread_id, plan.story, tuple(i.key for i in plan.items) if plan.adhoc else ())
+            for plan, _ in deepdives]
 
     audio = None
     if cfg.audio.enabled and (items or podcast_items):
@@ -443,11 +477,14 @@ def run(args: argparse.Namespace) -> int:
     warnings: list[str] = []
     if metrics_store is not None:
         try:
+            script_words, target_words, length_retries = length_stats([e for e, _ in published])
             metrics_store.add(run_entry(
                 now=now, today=today, requests=USAGE["text"], tts_requests=USAGE["tts"], models=models,
                 feeds=info.feeds_total, failed_feeds=failed_names, candidates=len(candidates), checked=checked,
                 items=len(items), tts_seconds=sum(e.seconds for e, _ in published),
                 episode_bytes=sum(len(e.data) for e, _ in published), dry_run=args.dry_run,
+                script_words=script_words, target_words=target_words, length_retries=length_retries,
+                deepdive_skipped_reason=deepdive_skipped if cfg.deepdive.enabled else "",
             ))
             metrics_store.prune(today, cfg.metrics.retention_days)
             warnings = warnings_for(metrics_store.runs, today, cfg.metrics)
@@ -562,6 +599,11 @@ def run(args: argparse.Namespace) -> int:
             except Exception as exc:
                 part_failed("Kennzahlen", "speichern", exc)
 
+    wpm = cfg.audio.words_per_minute
+    deepdive_cell = "; ".join(f"{length_line(e, wpm)} {p.story}" for p, e in deepdives) or (
+        f"– (kein Deep Dive: {deepdive_skipped})" if cfg.deepdive.enabled and deepdive_skipped else "–"
+    )
+    deepdive_cell = deepdive_cell.replace("|", "/")
     summary = [
         f"### {cfg.site.title} – Version {version}",
         "",
@@ -573,8 +615,8 @@ def run(args: argparse.Namespace) -> int:
         f"| Bewertet | {checked} |",
         f"| Auf der Seite (Score ≥ {cfg.filter.min_score}) | {len(items)} |",
         f"| Podcast-Folgen ausgewertet / auf der Seite | {len(digested)} / {len(podcast_items)} |",
-        f"| Hörfassung | {f'{audio.seconds // 60}:{audio.seconds % 60:02d} min, {len(audio.data) / 1e6:.1f} MB' if audio else '–'} |",
-        f"| Deep Dive(s) | {', '.join(f'{e.seconds // 60}:{e.seconds % 60:02d} min {p.story}' for p, e in deepdives) or '–'} |",
+        f"| Hörfassung | {f'{length_line(audio, wpm)}, {len(audio.data) / 1e6:.1f} MB' if audio else '–'} |",
+        f"| Deep Dive(s) | {deepdive_cell} |",
         f"| Modell(e) | {', '.join(dict.fromkeys(models)) or ('Dry-Run' if args.dry_run else '–')} |",
         f"| seen.json | +{added} / −{pruned} |",
     ]

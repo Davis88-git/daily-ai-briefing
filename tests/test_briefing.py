@@ -25,10 +25,14 @@ import briefing.__main__ as briefing_main
 from briefing.archive import ArchiveStore, HistoryEntry, Thread, ThreadHistory, TimelineEntry, slugify
 from briefing.audio import (
     SAMPLE_RATE, AudioEpisode, DeepDiveRef, Turn, build_script_instruction, build_script_prompt, cap_turns,
-    encode_mp3, extract_audio, parse_script, split_turns, synthesize,
+    encode_mp3, extract_audio, parse_script, split_turns, synthesize, target_words, write_script,
 )
 from briefing.config import Archive, Audio, Config, ConfigError, Deepdive, Episodes, Feed, Podcasts, Scout, load_config
-from briefing.deepdive import build_deepdive_prompt, select_deepdives
+from briefing.config import BriefingAudio
+from briefing.deepdive import (
+    DeepDivePlan, build_deepdive_prompt, choose_deepdives, deepdive_words, enrich_plan, select_deepdives,
+    write_deepdive_script,
+)
 from briefing.episodes import EpisodeEntry, EpisodeIndex
 from briefing.podcast_feed import ITUNES, PODCAST, build_feed
 from briefing.feeds import Article, FeedResult, _download, article_key, fetch_all, normalize_url, parse_listing, select_candidates
@@ -612,7 +616,7 @@ class DeepDiveTests(unittest.TestCase):
         self.assertTrue(load_config(ROOT / "config.yaml").deepdive.enabled)
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "config.yaml"
-            for old, bad in (("  max_per_day: 1", "  max_per_dya: 1"), ("    max_minutes: 8", "    max_minutes: 99"),
+            for old, bad in (("  max_per_day: 1", "  max_per_dya: 1"), ("    max_minutes: 12", "    max_minutes: 99"),
                              ("archive:\n  enabled: true", "archive:\n  enabled: false"),
                              ("  max_tts_requests: 8", "  max_tts_requests: 2"), ("  max_total_mb: 300", "  max_total_mb: 5000"),
                              ("  base_url: null", "  base_url: \"ftp://x\"")):
@@ -620,6 +624,223 @@ class DeepDiveTests(unittest.TestCase):
                 path.write_text(base.replace(old, bad), encoding="utf-8")
                 with self.assertRaises(ConfigError, msg=bad):
                     load_config(path)
+
+
+def script_text(words: int, turns: int = 4) -> str:
+    """Gültiges Skript-JSON mit (turns - 1) × per + 1 Wörtern; letzter Beitrag ist die Verabschiedung."""
+    per = max(1, (words - 1) // (turns - 1))
+    body = [{"speaker": "Alex" if n % 2 == 0 else "Mia", "text": " ".join(["Wort"] * per)} for n in range(turns - 1)]
+    return json.dumps({"title": "T", "turns": body + [{"speaker": "Mia", "text": "Tschüss"}]})
+
+
+def script_client(*answers):
+    """Fake-Client: liefert die Antworten der Reihe nach (Exception = Fehler) und merkt sich die Prompts."""
+    prompts: list[str] = []
+    queue = list(answers)
+
+    def handler(model, contents):
+        prompts.append(contents)
+        answer = queue.pop(0) if len(queue) > 1 else queue[0]
+        if isinstance(answer, Exception):
+            raise answer
+        return SimpleNamespace(text=answer, usage_metadata=None, candidates=[])
+
+    return SimpleNamespace(models=FakeModels(handler)), prompts
+
+
+class ScriptLengthTests(unittest.TestCase):
+    def cfg(self) -> Config:
+        return make_config().model_copy(update={"audio": Audio()})
+
+    def write(self, client):
+        return write_script([make_item(1), make_item(2)], [], self.cfg(), client=client, sleep=lambda s: None)
+
+    def test_target_formula_floor_and_cap(self):
+        cfg = self.cfg()
+        self.assertEqual(target_words(cfg, 2, 0), (330, 1200))
+        self.assertEqual(target_words(cfg, 14, 1), (1200, 1200))
+        twelve = cfg.model_copy(update={"audio": Audio(briefing=BriefingAudio(max_minutes=12))})
+        self.assertEqual(target_words(twelve, 14, 0), (1410, 1800))
+        sparse = cfg.model_copy(update={"audio": Audio(briefing=BriefingAudio(words_per_article=30))})
+        self.assertEqual(target_words(sparse, 7, 0)[0], 360)
+        self.assertEqual(target_words(sparse, 8, 0)[0], 750)  # nie unter min_minutes ab min_articles
+        self.assertIn("MINIMUM 264 words", build_script_instruction(cfg, 330, 1200))
+
+    def test_length_config_typos_and_limits_raise(self):
+        base = (ROOT / "config.yaml").read_text(encoding="utf-8")
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "config.yaml"
+            for old, bad in (("  length_retries: 2", "  length_retrys: 2"), ("  min_ratio: 0.8", "  min_ratio: 1.5"),
+                             ("    max_tts_requests: 6", "    max_tts_requests: 2"),
+                             ("    min_minutes: 5", "    min_minutes: 20"), ("  fallback: true", "  fallbak: true"),
+                             ("  fallback_min_score: 8", "  fallback_min_score: 11"),
+                             ("  fulltext_max_articles: 8", "  fulltext_max_articles: 99")):
+                self.assertIn(old, base)
+                path.write_text(base.replace(old, bad, 1), encoding="utf-8")
+                with self.assertRaises(ConfigError, msg=bad):
+                    load_config(path)
+
+    def test_short_script_is_expanded_and_longer_version_kept(self):
+        client, prompts = script_client(script_text(100), script_text(300))
+        result = self.write(client)
+        self.assertEqual((result.words, result.retries, len(prompts)), (298, 1, 2))
+        self.assertNotIn("<draft>", prompts[0])
+        self.assertIn("<draft>", prompts[1])
+        self.assertIn("too short: 100 words", prompts[1])
+        self.assertIn("Never invent facts", prompts[1])
+        self.assertIn(prompts[0], prompts[1])  # dasselbe Material
+
+    def test_failed_expansion_keeps_previous_script(self):
+        client, prompts = script_client(script_text(100), api_error(503, "UNAVAILABLE"))
+        result = self.write(client)
+        self.assertEqual((result.words, result.retries, result.model), (100, 1, "primary-model"))
+        self.assertEqual(client.models.calls, ["primary-model", "primary-model", "fallback-model"])
+
+    def test_long_enough_script_needs_no_extra_request(self):
+        client, prompts = script_client(script_text(280))
+        result = self.write(client)
+        self.assertEqual((result.retries, len(prompts)), (0, 1))
+        disabled = self.cfg().model_copy(update={"audio": Audio(length_retries=0)})
+        client, prompts = script_client(script_text(10))
+        self.assertEqual(write_script([make_item(1)], [], disabled, client=client).retries, 0)
+        self.assertEqual(len(prompts), 1)
+
+    def test_shorter_expansion_ignored_and_cap_still_applies(self):
+        client, prompts = script_client(script_text(100), script_text(50), script_text(3000, turns=31))
+        result = self.write(client)
+        self.assertEqual((result.retries, len(prompts)), (2, 3))
+        self.assertIn("too short: 100 words", prompts[2])  # weiter auf dem besten Entwurf
+        self.assertLessEqual(result.words, 1200)
+        self.assertGreater(result.words, 1100)
+        self.assertEqual(result.turns[-1].text, "Tschüss")
+
+    def test_deepdive_uses_min_minutes_as_goal(self):
+        archive, items = DeepDiveTests().make_archive()
+        plan = select_deepdives(items, archive, {}, full_config(), NOW.date())[0]
+        client, prompts = script_client(script_text(500), script_text(1500))
+        title, turns, model, retries = write_deepdive_script(plan, full_config(), client=client, sleep=lambda s: None)
+        self.assertEqual((retries, len(prompts), sum(len(t.text.split()) for t in turns)), (1, 2, 1498))
+        self.assertIn("needs at least 1800 words", prompts[1])
+        client, prompts = script_client(script_text(1500))
+        self.assertEqual(write_deepdive_script(plan, full_config(), client=client)[3], 0)
+
+
+class DeepDiveMaterialTests(unittest.TestCase):
+    TODAY = NOW.date()
+
+    @staticmethod
+    def resolve(host, port):
+        return [host] if host[0].isdigit() else ["93.184.216.34"]
+
+    def test_fulltext_for_today_and_timeline_urls_rejects_private_and_tolerates_errors(self):
+        today = [replace(make_item(1, 9), url="https://pub.example/a1", thread_id="t"),
+                 replace(make_item(2, 7), url="https://pub.example/a2", thread_id="t")]
+        old = [("2026-11-20", "https://pub.example/old2"), ("2026-11-25", "http://127.0.0.1/admin"),
+               ("2026-11-28", "https://broken.pub.example/x"), ("2026-12-01", "https://pub.example/old1")]
+        timeline = [HistoryEntry(d, (self.TODAY - date.fromisoformat(d)).days, "heise", f"Alt {n}", "Punkt.", url, f"k{n}")
+                    for n, (d, url) in enumerate(old)]
+        timeline += [HistoryEntry("2026-12-03", 0, i.source, i.title, i.summary, i.url, i.key) for i in today]
+        plan = DeepDivePlan("t", "T", tuple(today), tuple(timeline))
+        cfg = full_config().model_copy(update={"deepdive": Deepdive(fulltext_max_articles=5, fulltext_chars=300)})
+        opened = []
+
+        def opener(request, timeout):
+            opened.append(request.full_url)
+            if "broken" in request.full_url:
+                raise urllib.error.URLError("timeout")
+            response = MagicMock()
+            response.__enter__.return_value = SimpleNamespace(headers={}, read=lambda n: ARTICLE_HTML.encode("utf-8"))
+            return response
+
+        with patch("briefing.scout._resolve", self.resolve), patch("briefing.scout._OPENER.open", opener):
+            enriched = enrich_plan(plan, cfg, safe_download)
+        self.assertEqual(set(enriched.excerpts), {"https://pub.example/a1", "https://pub.example/a2", "https://pub.example/old1"})
+        self.assertNotIn("http://127.0.0.1/admin", opened)
+        self.assertNotIn("https://pub.example/old2", opened)  # über fulltext_max_articles
+        self.assertTrue(all(len(t) <= 300 for t in enriched.excerpts.values()))
+        data = json.loads(re.search(r"<story>\n(.*)\n</story>", build_deepdive_prompt(enriched), re.S).group(1))
+        self.assertEqual([("fulltext_excerpt" in e) for e in data["timeline"]], [False, False, False, True, False, False])
+        self.assertTrue(all("Erster Absatz" in t["fulltext_excerpt"] for t in data["today"]))
+        self.assertGreater(deepdive_words(cfg, enriched)[1], deepdive_words(cfg, plan)[1])
+        off = cfg.model_copy(update={"deepdive": Deepdive(fulltext_max_articles=0)})
+        self.assertEqual(enrich_plan(plan, off, MagicMock(side_effect=AssertionError("kein Abruf"))).excerpts, {})
+
+
+class DeepDiveFallbackTests(unittest.TestCase):
+    TODAY = NOW.date()
+
+    def select(self, items, log, cfg=None):
+        archive, _ = DeepDiveTests().make_archive()
+        return choose_deepdives(items, archive, log, cfg or full_config(), self.TODAY)
+
+    def test_fallback_only_when_no_thread_qualifies_and_respects_cooldown_and_score(self):
+        _, items = DeepDiveTests().make_archive()
+        by = {tid: [i for i in items if i.thread_id == tid] for tid in ("busy", "fresh", "calm")}
+        regular = self.select(items, {"cool": "2026-11-30"})
+        self.assertEqual(([p.thread_id for p in regular.plans], regular.plans[0].fallback), (["busy"], False))
+
+        chosen = self.select(by["fresh"] + by["calm"], {})
+        self.assertEqual([(p.thread_id, p.fallback, p.adhoc) for p in chosen.plans], [("fresh", True, False)])
+
+        cooled = self.select(by["fresh"] + by["calm"], {"fresh": "2026-12-01"})
+        self.assertEqual(cooled.plans, [])
+        self.assertIn("zu wenig Vorgeschichte", cooled.skipped_reason)
+        self.assertIn("im Cooldown", cooled.skipped_reason)
+
+        low = self.select(by["calm"], {})
+        self.assertEqual(low.plans, [])
+        self.assertIn("zu wenig Bewegung heute", low.skipped_reason)
+        self.assertIn("höchster Score heute 7 < fallback_min_score 8", low.skipped_reason)
+
+        off = full_config().model_copy(update={"deepdive": Deepdive(fallback=False)})
+        self.assertIn("Fallback aus", self.select(by["fresh"], {}, off).skipped_reason)
+
+    def test_adhoc_plan_for_single_item_without_thread(self):
+        loose = replace(make_item(9, 9), title="Neues Modell XY: offen & schnell")
+        slug = slugify(loose.title)
+        (plan,) = self.select([loose, replace(make_item(8, 8), thread_id="calm")], {}).plans
+        self.assertEqual((plan.thread_id, plan.adhoc, plan.story, [e.url for e in plan.timeline]),
+                         (slug, True, loose.title, [loose.url]))
+        self.assertEqual(self.select([loose], {slug: "2026-12-01"}).plans, [])
+        prompt = build_script_prompt([loose], [], deep_dives=[DeepDiveRef(slug, loose.title, (loose.key,))])
+        data = json.loads(re.search(r"<items>\n(.*)\n</items>", prompt, re.S).group(1))
+        self.assertEqual(data["articles"][0]["thread_id"], slug)
+
+
+class RunDeepDiveSkipTests(unittest.TestCase):
+    def test_skip_reason_and_script_length_reach_metrics_summary_and_status(self):
+        articles = [make_article(1)]
+        verdicts = {articles[0].key: Assessment(7, "Modelle", "Kurz.", new_thread_title="Thema X")}
+        briefing = AudioEpisode("briefing-v.mp3", "Heute", 300, (Turn("Alex", "Hallo"), Turn("Mia", "Tschüss")), b"ID3b",
+                                script_words=1000, target_words=1200, length_retries=1)
+        cfg = full_config().model_copy(update={"metrics": Metrics()})
+        make_deepdive = MagicMock(side_effect=AssertionError("nicht aufrufen"))
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            summary = tmp / "summary.md"
+            with patch("briefing.__main__.load_config", return_value=cfg), \
+                    patch("briefing.__main__.make_client", return_value=object()), \
+                    patch("briefing.__main__.fetch_all", return_value=[FeedResult(cfg.feeds[0], "Test", ok=True, articles=articles)]), \
+                    patch("briefing.__main__.assess", return_value=(verdicts, ["m"])), \
+                    patch("briefing.__main__.make_episode", return_value=(briefing, ["m"])), \
+                    patch("briefing.__main__.make_deepdive", make_deepdive), \
+                    patch.dict(os.environ, {"GITHUB_STEP_SUMMARY": str(summary), "SITE_BASE_URL": "https://example.com/site"}):
+                args = SimpleNamespace(config=None, seen=tmp / "seen.json", archive=tmp / "archive.json",
+                                       episodes=tmp / "episodes.json", metrics=tmp / "metrics.json", out=tmp / "out",
+                                       dry_run=False)
+                self.assertEqual(briefing_main.run(args), briefing_main.EXIT_OK)
+            make_deepdive.assert_not_called()
+            (run,) = MetricsStore.load(tmp / "metrics.json").runs
+            self.assertEqual((run["script_words"], run["target_words"], run["length_retries"]),
+                             ({"briefing": 1000}, {"briefing": 1200}, {"briefing": 1}))
+            self.assertIn("höchster Score heute 7 < fallback_min_score 8", run["deepdive_skipped_reason"])
+            status = (tmp / "out" / "status.html").read_text(encoding="utf-8")
+            assert_wellformed(self, status)
+            self.assertIn("Briefing 1000/1200 (1× nachgebessert)", status)
+            self.assertIn("fallback_min_score 8", status)
+            text = summary.read_text(encoding="utf-8")
+            self.assertIn("5:00 min (Ziel ~8 min, 1000/1200 Wörter, 1 Nachbesserung(en))", text)
+            self.assertIn("kein Deep Dive: kein Strang erfüllt die Schwellen", text)
 
 
 class EpisodeIndexTests(unittest.TestCase):

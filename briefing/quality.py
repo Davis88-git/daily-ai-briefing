@@ -1,8 +1,8 @@
 """Qualität ohne LLM: Primärquellen-Kennzeichnung und Volltext-Auszüge für die Podcast-Skripte.
 
 Volltext fließt bewusst NICHT in die Bewertung: die Zusammenfassungen entstehen im Bewertungs-Request vor dem
-Ranking; Volltext für die Top-N bräuchte einen zweiten Request. Die Skripte von Briefing und Deep Dive sind
-ohnehin je ein Request – dort ergänzt der Auszug den Kontext ohne Zusatzkosten.
+Ranking; Volltext für die Top-N bräuchte einen zweiten Request. In den Skript-Requests von Briefing (Top-N) und
+Deep Dive (heutige Meldungen + Timeline des Strangs) ergänzt der Auszug den Kontext ohne zusätzlichen Request.
 """
 
 from __future__ import annotations
@@ -111,6 +111,32 @@ def decode_html(data: bytes) -> str:
         return data.decode("utf-8", errors="replace")
 
 
+def _excerpt(url: str, cfg: Config, download: Callable[..., bytes], chars: int) -> str:
+    """Artikeltext einer Seite (SSRF-geschützter Abruf); Fehler oder kein Text = leer."""
+    try:
+        data = download(url, cfg, cfg.quality.fulltext_max_kb * 1024)
+    except Exception as exc:
+        log.info("Volltext übersprungen (%s): %s", host_of(url), str(exc)[:160])
+        return ""
+    text = extract_text(decode_html(data))
+    if len(text) < MIN_TEXT_CHARS:
+        log.info("Volltext übersprungen (%s): kein Artikeltext erkannt", host_of(url))
+        return ""
+    return truncate(text, chars)
+
+
+def fetch_excerpts(
+    urls: Sequence[str], cfg: Config, download: Callable[..., bytes], chars: int
+) -> dict[str, str]:
+    """Auszüge je URL (parallel, einzelne Fehlschläge werden übersprungen)."""
+    unique = list(dict.fromkeys(u for u in urls if u))
+    if not unique:
+        return {}
+    with ThreadPoolExecutor(max_workers=min(cfg.fetch.max_workers, len(unique))) as pool:
+        texts = list(pool.map(lambda url: _excerpt(url, cfg, download, chars), unique))
+    return {url: text for url, text in zip(unique, texts) if text}
+
+
 def fetch_fulltexts(
     items: Sequence[BriefingItem], cfg: Config, download: Callable[..., bytes]
 ) -> dict[str, str]:
@@ -119,20 +145,5 @@ def fetch_fulltexts(
     top = sorted(items, key=lambda i: (-i.score, -i.published.timestamp()))[:limit]
     if not top:
         return {}
-    max_bytes = cfg.quality.fulltext_max_kb * 1024
-
-    def work(item: BriefingItem) -> tuple[str, str]:
-        try:
-            data = download(item.url, cfg, max_bytes)
-        except Exception as exc:
-            log.info("Volltext übersprungen (%s): %s", host_of(item.url), str(exc)[:160])
-            return item.key, ""
-        text = extract_text(decode_html(data))
-        if len(text) < MIN_TEXT_CHARS:
-            log.info("Volltext übersprungen (%s): kein Artikeltext erkannt", host_of(item.url))
-            return item.key, ""
-        return item.key, truncate(text, cfg.quality.fulltext_chars)
-
-    with ThreadPoolExecutor(max_workers=min(cfg.fetch.max_workers, len(top))) as pool:
-        results = dict(pool.map(work, top))
-    return {key: text for key, text in results.items() if text}
+    texts = fetch_excerpts([i.url for i in top], cfg, download, cfg.quality.fulltext_chars)
+    return {i.key: texts[i.url] for i in top if i.url in texts}

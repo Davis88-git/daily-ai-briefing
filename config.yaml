@@ -206,17 +206,26 @@ podcasts:
       url: "https://api.substack.com/feed/podcast/69345.rss"
 # Hörfassung: Gemini schreibt aus den Meldungen und Podcast-Kernaussagen der Seite einen Dialog für zwei
 # Moderatoren, Gemini-TTS vertont ihn (Free Tier). Optional: scheitert es, erscheint die Seite ohne Player.
+# Länge: Ziel = 150 + words_per_article × Meldungen + 150 × Podcast-Folgen Wörter, ab min_articles Meldungen
+# mindestens min_minutes, höchstens max_minutes. Unterschreitet das Skript min_ratio × Ziel, bittet der Lauf
+# Gemini bis zu length_retries-mal um eine vertiefte Fassung (je 1 Text-Request; gilt auch für den Deep Dive).
 audio:
   enabled: true
   language: "en"                   # Sprache der Hörfassung und des Podcast-Feeds (unabhängig von der Seite)
   briefing:
-    max_minutes: 8                 # Länge richtet sich nach der Themenlage, höchstens so lang
+    max_minutes: 12                # Obergrenze; 14 Meldungen ≈ 1410 Wörter ≈ 9,5 Min.
+    words_per_article: 90          # Wortbudget je Meldung (Top-Themen mehr, Randnotizen weniger)
+    min_minutes: 5                 # Untergrenze des Ziels …
+    min_articles: 8                # … sobald mindestens so viele Meldungen auf der Seite stehen
+    max_tts_requests: 6            # Free-Tier-Schutz: TTS-Requests (inkl. Wiederholungen) je Briefing
   words_per_minute: 150            # Umrechnung Minuten <-> Wörter für die Längenvorgabe
+  min_ratio: 0.8                   # Mindestlänge: Anteil am Ziel (Deep Dive: an min_minutes)
+  length_retries: 2                # Nachbesserungs-Requests, wenn das Skript zu kurz ist (0 = aus)
   tts_model: "gemini-3.8-flash-tts"
   tts_fallback: "gemini-3.8-flash-lite-tts"
   max_words_per_request: 650       # ~4–5 Min. je TTS-Request (Limit ~11 Min. Ausgabe je Request)
-  time_budget_seconds: 600         # Gesamtzeit für die Vertonung, danach ohne Audio weiter
-  bitrate_kbps: 48                 # MP3 mono; 8 Min. ≈ 2,9 MB, 20 Min. ≈ 7,2 MB
+  time_budget_seconds: 900         # Gesamtzeit für die Vertonung des Briefings (12 Min. ≈ 3 Requests), danach ohne Audio weiter
+  bitrate_kbps: 48                 # MP3 mono; 12 Min. ≈ 4,3 MB, 20 Min. ≈ 7,2 MB
   hosts:                           # genau zwei; Stimmen siehe ai.google.dev/gemini-api/docs/speech-generation
     - name: "Alex"
       voice: "Puck"
@@ -234,9 +243,11 @@ archive:
   max_threads_in_prompt: 40        # offene Stränge im Bewertungs-Request (neueste zuerst; begrenzt Tokens)
   max_timeline_entries: 20         # gespeicherte Meldungen je Strang (älteste fallen heraus)
 # Deep Dive: ausführliche Zusatzfolge zu einem Themenstrang mit viel Bewegung heute (Hintergrund, Chronologie,
-# Einordnung, offene Fragen) aus Timeline und heutigen Meldungen. Optional: scheitert es, erscheinen Briefing
-# und Seite trotzdem. Das Briefing verweist nur auf tatsächlich erzeugte Deep Dives.
-# Braucht audio, archive und episodes. enabled: false = nur das Briefing (bisheriges Verhalten).
+# Einordnung, offene Fragen) aus Timeline, heutigen Meldungen und deren Volltext-Auszügen. Optional: scheitert es,
+# erscheinen Briefing und Seite trotzdem. Das Briefing verweist nur auf tatsächlich erzeugte Deep Dives.
+# Erfüllt kein Strang die Schwellen, wählt der Fallback den Strang bzw. die Einzelmeldung mit dem höchsten Score
+# heute (>= fallback_min_score, ohne Vorgeschichte, Cooldown gilt). Warum kein Deep Dive entstand, steht im Log, in
+# der Step Summary und auf status.html. Braucht audio, archive und episodes. enabled: false = nur das Briefing.
 deepdive:
   enabled: true
   max_per_day: 1
@@ -244,10 +255,14 @@ deepdive:
   min_max_score: 9                 # … oder eine heutige Meldung mit Score >= N (Wendepunkt)
   min_timeline_entries: 2          # und der Strang hat insgesamt mindestens N Meldungen (Vorgeschichte)
   cooldown_days: 7                 # derselbe Strang frühestens nach N Tagen wieder
-  min_minutes: 12
+  min_minutes: 12                  # Mindestlänge (unter audio.min_ratio davon: Nachbesserung)
   max_minutes: 20
   time_budget_seconds: 1200        # Gesamtzeit für die Vertonung des Deep Dives
   max_tts_requests: 8              # Free-Tier-Schutz: TTS-Requests (inkl. Wiederholungen) je Deep Dive
+  fulltext_max_articles: 8         # Volltext-Auszüge für heutige Meldungen + Timeline-URLs (0 = aus)
+  fulltext_chars: 3000             # Zeichen je Auszug im Skript-Prompt
+  fallback: true                   # sonst höchster Score heute, falls kein Strang die Schwellen erfüllt
+  fallback_min_score: 8            # Mindest-Score für den Fallback
 # Episodenarchiv (data/episodes.json) und Podcast-Feed (podcast.xml): MP3s liegen dauerhaft als Assets am
 # GitHub-Release "episodes" und werden bei jedem Deploy wieder in die Seite gelegt.
 episodes:
@@ -318,14 +333,15 @@ metrics:
   status_page: true
   feed_outage_days: 3
   max_requests_per_day: 20         # Free-Tier-Tageslimit Text-Requests (AI Studio → Rate limits; selbst pflegen)
-  max_tts_requests_per_day: 15     # dito für die TTS-Modelle
+  max_tts_requests_per_day: 15     # dito für die TTS-Modelle (Briefing ≤ 6 + Deep Dive ≤ 8 passen hinein)
   warn_ratio: 0.8
 # Themen-Cluster: Meldungen desselben Strangs am selben Tag als eine Karte (alle Quellenlinks bleiben). Braucht
 # archive. enabled: false = jede Meldung als eigene Karte.
 cluster:
   enabled: true
 # Qualität ohne Zusatz-Request: Volltext-Auszüge der Top-N Meldungen (SSRF-geschützter Abruf wie beim Scout) nur
-# als Kontext für die Skripte von Briefing und Deep Dive – die Bewertung bleibt bei Titel + Anreißer, weil Volltext
+# als Kontext für die Skripte von Briefing und Deep Dive (der Deep Dive lädt zusätzlich eigene Auszüge, siehe
+# deepdive.fulltext_max_articles) – die Bewertung bleibt bei Titel + Anreißer, weil Volltext
 # dort einen zweiten Request bräuchte. Badge „Primärquelle“ deterministisch über die Domainliste.
 quality:
   fulltext_top_n: 5                # 0 = aus
