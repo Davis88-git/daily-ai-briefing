@@ -4,7 +4,7 @@
  "feeds": {
   "https://arstechnica.com/ai/feed/": {
    "first_seen": "2026-12-16",
-   "last_hit": "2026-12-17"
+   "last_hit": "2026-12-18"
   },
   "https://blogs.nvidia.com/feed/": {
    "first_seen": "2026-12-16",
@@ -24,7 +24,7 @@
   },
   "https://latent.space/feed": {
    "first_seen": "2026-12-16",
-   "last_hit": null
+   "last_hit": "2026-12-18"
   },
   "https://mistral.ai/news/rss": {
    "first_seen": "2026-12-16",
@@ -40,7 +40,7 @@
   },
   "https://rss.golem.de/rss.php?feed=ATOM1.0": {
    "first_seen": "2026-12-16",
-   "last_hit": "2026-12-16"
+   "last_hit": "2026-12-18"
   },
   "https://simonwillison.net/atom/everything/": {
    "first_seen": "2026-12-16",
@@ -48,23 +48,23 @@
   },
   "https://spectrum.ieee.org/feeds/topic/artificial-intelligence.rss": {
    "first_seen": "2026-12-16",
-   "last_hit": "2026-12-17"
+   "last_hit": "2026-12-18"
   },
   "https://t3n.de/tag/kuenstliche-intelligenz/rss.xml": {
    "first_seen": "2026-12-16",
-   "last_hit": "2026-12-17"
+   "last_hit": "2026-12-18"
   },
   "https://techcrunch.com/category/artificial-intelligence/feed/": {
    "first_seen": "2026-12-16",
-   "last_hit": "2026-12-17"
+   "last_hit": "2026-12-18"
   },
   "https://techcrunch.com/category/transportation/feed/": {
    "first_seen": "2026-12-16",
-   "last_hit": "2026-12-17"
+   "last_hit": "2026-12-18"
   },
   "https://the-decoder.de/feed/": {
    "first_seen": "2026-12-16",
-   "last_hit": "2026-12-17"
+   "last_hit": "2026-12-18"
   },
   "https://www.anthropic.com/news": {
    "first_seen": "2026-12-16",
@@ -72,7 +72,7 @@
   },
   "https://www.heise.de/thema/Kuenstliche-Intelligenz.xml": {
    "first_seen": "2026-12-16",
-   "last_hit": "2026-12-17"
+   "last_hit": "2026-12-18"
   },
   "https://www.microsoft.com/en-us/research/feed/": {
    "first_seen": "2026-12-16",
@@ -84,11 +84,11 @@
   },
   "https://www.theverge.com/rss/ai-artificial-intelligence/index.xml": {
    "first_seen": "2026-12-16",
-   "last_hit": "2026-12-17"
+   "last_hit": "2026-12-18"
   },
   "https://www.wired.com/feed/tag/ai/latest/rss": {
    "first_seen": "2026-12-16",
-   "last_hit": null
+   "last_hit": "2026-12-18"
   },
   "https://www.zdnet.com/topic/artificial-intelligence/rss.xml": {
    "first_seen": "2026-12-16",
