@@ -24,7 +24,7 @@
   },
   "https://latent.space/feed": {
    "first_seen": "2026-12-16",
-   "last_hit": "2026-12-19"
+   "last_hit": "2026-12-20"
   },
   "https://mistral.ai/news/rss": {
    "first_seen": "2026-12-16",
@@ -40,7 +40,7 @@
   },
   "https://rss.golem.de/rss.php?feed=ATOM1.0": {
    "first_seen": "2026-12-16",
-   "last_hit": "2026-12-19"
+   "last_hit": "2026-12-20"
   },
   "https://simonwillison.net/atom/everything/": {
    "first_seen": "2026-12-16",
@@ -48,11 +48,11 @@
   },
   "https://spectrum.ieee.org/feeds/topic/artificial-intelligence.rss": {
    "first_seen": "2026-12-16",
-   "last_hit": "2026-12-18"
+   "last_hit": "2026-12-20"
   },
   "https://t3n.de/tag/kuenstliche-intelligenz/rss.xml": {
    "first_seen": "2026-12-16",
-   "last_hit": "2026-12-19"
+   "last_hit": "2026-12-20"
   },
   "https://techcrunch.com/category/artificial-intelligence/feed/": {
    "first_seen": "2026-12-16",
@@ -64,7 +64,7 @@
   },
   "https://the-decoder.de/feed/": {
    "first_seen": "2026-12-16",
-   "last_hit": "2026-12-19"
+   "last_hit": "2026-12-20"
   },
   "https://www.anthropic.com/news": {
    "first_seen": "2026-12-16",
@@ -72,7 +72,7 @@
   },
   "https://www.heise.de/thema/Kuenstliche-Intelligenz.xml": {
    "first_seen": "2026-12-16",
-   "last_hit": "2026-12-19"
+   "last_hit": "2026-12-20"
   },
   "https://www.microsoft.com/en-us/research/feed/": {
    "first_seen": "2026-12-16",
