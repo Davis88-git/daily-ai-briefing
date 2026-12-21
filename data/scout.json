@@ -2,6 +2,44 @@
  "version": 1,
  "candidates": [
   {
+   "domain": "acm.org",
+   "url": "https://dl.acm.org/",
+   "discovered_at": "2026-12-21",
+   "status": "candidate",
+   "status_since": "2026-12-21",
+   "feed_url": null,
+   "name": null,
+   "language": null,
+   "mentions": 2,
+   "sources": {
+    "feeds": 2
+   },
+   "example": "https://dl.acm.org/doi/abs/10.1145/1113792.1113794",
+   "checks": 1,
+   "checked_at": "2026-12-21",
+   "note": "",
+   "pr": null
+  },
+  {
+   "domain": "axios.com",
+   "url": "https://www.axios.com/",
+   "discovered_at": "2026-12-21",
+   "status": "candidate",
+   "status_since": "2026-12-21",
+   "feed_url": null,
+   "name": null,
+   "language": null,
+   "mentions": 2,
+   "sources": {
+    "feeds": 2
+   },
+   "example": "https://www.axios.com/2025/12/19/new-york-ai-safety-bill-hochul",
+   "checks": 1,
+   "checked_at": "2026-12-21",
+   "note": "",
+   "pr": null
+  },
+  {
    "domain": "bloomberg.com",
    "url": "https://www.bloomberg.com/",
    "discovered_at": "2026-12-16",
@@ -21,6 +59,25 @@
    "pr": null
   },
   {
+   "domain": "chatgpt.site",
+   "url": "https://disrupting-deceptive-war-recruitment-russia.openai.chatgpt.site/",
+   "discovered_at": "2026-12-21",
+   "status": "candidate",
+   "status_since": "2026-12-21",
+   "feed_url": null,
+   "name": null,
+   "language": null,
+   "mentions": 2,
+   "sources": {
+    "feeds": 2
+   },
+   "example": "https://disrupting-deceptive-war-recruitment-russia.openai.chatgpt.site/",
+   "checks": 1,
+   "checked_at": "2026-12-21",
+   "note": "",
+   "pr": null
+  },
+  {
    "domain": "cloudflare.com",
    "url": "https://radar.cloudflare.com/",
    "discovered_at": "2026-12-16",
@@ -36,6 +93,44 @@
    "example": "https://radar.cloudflare.com/year-in-review/2026",
    "checks": 1,
    "checked_at": "2026-12-16",
+   "note": "",
+   "pr": null
+  },
+  {
+   "domain": "cnn.com",
+   "url": "https://edition.cnn.com/",
+   "discovered_at": "2026-12-21",
+   "status": "candidate",
+   "status_since": "2026-12-21",
+   "feed_url": null,
+   "name": null,
+   "language": null,
+   "mentions": 2,
+   "sources": {
+    "feeds": 2
+   },
+   "example": "https://edition.cnn.com/2026/11/20/politics/fbi-hacked-again-target-crime-database?gsid=eac9755b-119c-4ed4-a9d6-178e07ff7f64",
+   "checks": 1,
+   "checked_at": "2026-12-21",
+   "note": "",
+   "pr": null
+  },
+  {
+   "domain": "darioamodei.com",
+   "url": "https://darioamodei.com/",
+   "discovered_at": "2026-12-21",
+   "status": "candidate",
+   "status_since": "2026-12-21",
+   "feed_url": null,
+   "name": null,
+   "language": null,
+   "mentions": 2,
+   "sources": {
+    "feeds": 2
+   },
+   "example": "https://darioamodei.com/post/we-must-pace-the-frontier",
+   "checks": 1,
+   "checked_at": "2026-12-21",
    "note": "",
    "pr": null
   },
@@ -116,6 +211,26 @@
    "pr": null
   },
   {
+   "domain": "reuters.com",
+   "url": "https://www.reuters.com/",
+   "discovered_at": "2026-12-21",
+   "status": "candidate",
+   "status_since": "2026-12-21",
+   "feed_url": null,
+   "name": null,
+   "language": null,
+   "mentions": 5,
+   "sources": {
+    "feeds": 4,
+    "hackernews": 1
+   },
+   "example": "https://www.reuters.com/business/google-pay-1-billion-let-schools-opt-out-ai-mode-ftc-settlement-2026-12-16/",
+   "checks": 1,
+   "checked_at": "2026-12-21",
+   "note": "",
+   "pr": null
+  },
+  {
    "domain": "stanford.edu",
    "url": "https://me.stanford.edu/",
    "discovered_at": "2026-12-16",
@@ -152,6 +267,44 @@
    "checks": 1,
    "checked_at": "2026-12-16",
    "note": "Feed geprüft: 1082 Einträge",
+   "pr": null
+  },
+  {
+   "domain": "claude.com",
+   "url": "https://support.claude.com/",
+   "discovered_at": "2026-12-21",
+   "status": "shadow",
+   "status_since": "2026-12-21",
+   "feed_url": "https://support.claude.com/feed.xml",
+   "name": "Claude Help Center — Recent articles",
+   "language": "en",
+   "mentions": 2,
+   "sources": {
+    "feeds": 2
+   },
+   "example": "https://support.claude.com/en/articles/8106465-our-approach-to-user-safety",
+   "checks": 1,
+   "checked_at": "2026-12-21",
+   "note": "Feed geprüft: 25 Einträge",
+   "pr": null
+  },
+  {
+   "domain": "theguardian.com",
+   "url": "https://www.theguardian.com/",
+   "discovered_at": "2026-12-21",
+   "status": "shadow",
+   "status_since": "2026-12-21",
+   "feed_url": "https://www.theguardian.com/us/rss",
+   "name": "The Guardian",
+   "language": "en",
+   "mentions": 3,
+   "sources": {
+    "feeds": 3
+   },
+   "example": "https://www.theguardian.com/technology/2026/dec/12/supermarkets-banks-government-departments-australia-reels-from-a-week-of-relentless-cyber-attacks",
+   "checks": 1,
+   "checked_at": "2026-12-21",
+   "note": "Feed geprüft: 124 Einträge",
    "pr": null
   }
  ],
