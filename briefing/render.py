@@ -171,14 +171,27 @@ def build_items(candidates: list[Article], assessments: dict[str, Assessment], c
         for a in candidates
         if (v := assessments.get(a.key)) is not None and v.relevance_score >= cfg.filter.min_score
     ]
-    items.sort(key=lambda i: (i.score, i.published), reverse=True)
+    return select_items(items, cfg)
+
+
+def select_items(items: Sequence[BriefingItem], cfg: Config) -> list[BriefingItem]:
+    """Beste zuerst, höchstens max_items_per_source je Quelle und max_items_on_page insgesamt."""
+    ranked = sorted(items, key=lambda i: (i.score, i.published), reverse=True)
     per_source: dict[str, int] = {}
     selected: list[BriefingItem] = []
-    for item in items:
+    for item in ranked:
         if per_source.get(item.source, 0) < cfg.filter.max_items_per_source:
             per_source[item.source] = per_source.get(item.source, 0) + 1
             selected.append(item)
     return selected[: cfg.filter.max_items_on_page]
+
+
+def merge_podcasts(new: Sequence[PodcastItem], earlier: Sequence[PodcastItem]) -> list[PodcastItem]:
+    """Podcast-Folgen dieses Laufs plus frühere des Tages (ohne Dubletten per URL), neueste zuerst."""
+    known = {normalize_url(p.url) for p in new}
+    merged = [*new, *(p for p in earlier if normalize_url(p.url) not in known)]
+    merged.sort(key=lambda i: i.published, reverse=True)
+    return merged
 
 
 def csp_hash(value: str) -> Markup:
@@ -436,13 +449,17 @@ def render_site(
     }
     _write(out_dir / "version.json", json.dumps(version_doc) + "\n")
     _write(out_dir / "manifest.webmanifest", json.dumps(_manifest(cfg), ensure_ascii=False, indent=2) + "\n")
-    keep = keep_files or set()
+    keep = (keep_files or set()) | {
+        name for e in episodes for name in (e.filename, e.filename.removesuffix(".mp3") + ".txt")
+    }
     for old in out_dir.iterdir():
         if old.is_file() and EPISODE_FILE.match(old.name) and old.name not in keep:
             old.unlink()
     for episode in episodes:
-        # Dateiname mit Version: umgeht den 10-Minuten-Cache von GitHub Pages.
-        (out_dir / episode.filename).write_bytes(episode.data)
+        # Dateiname mit Version: umgeht den 10-Minuten-Cache von GitHub Pages. Ohne Daten: Folge eines früheren
+        # Laufs von heute, die Datei liegt bereits in out_dir (keep_files).
+        if episode.data:
+            (out_dir / episode.filename).write_bytes(episode.data)
     for asset in sorted(static_dir.iterdir()):
         if asset.is_file():
             shutil.copy2(asset, out_dir / asset.name)

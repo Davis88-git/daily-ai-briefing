@@ -124,6 +124,8 @@ class Audio(_Strict):
     # Mindestlänge: unter min_ratio × Ziel bis zu length_retries Nachbesserungs-Requests (Briefing und Deep Dive).
     min_ratio: float = Field(0.8, gt=0, le=1)
     length_retries: int = Field(2, ge=0, le=3)
+    # Weiterer Lauf am selben Tag: Briefing nur neu vertonen ab so vielen neuen Meldungen (0 = immer neu).
+    regenerate_min_new_items: int = Field(3, ge=0, le=100)
     tts_model: str = "gemini-3.8-flash-tts"
     tts_fallback: str | None = "gemini-3.8-flash-lite-tts"
     max_words_per_request: int = Field(650, ge=100, le=1500)
@@ -231,6 +233,9 @@ class Archive(_Strict):
     history_days: int = Field(45, ge=1, le=365)
     max_threads_in_prompt: int = Field(40, ge=0, le=200)
     max_timeline_entries: int = Field(20, ge=2, le=200)
+    # Tagesbriefing kumulativ: weitere Läufe am selben Tag zeigen auch die bereits archivierten Meldungen des Tages.
+    carry_over: bool = True
+    summary_chars: int = Field(400, ge=100, le=600)     # Zusammenfassung je Meldung im Archiv (Seite, Skripte)
 
     @model_validator(mode="after")
     def _history_within_retention(self) -> Archive:

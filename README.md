@@ -19,6 +19,8 @@ Auslöser: Cron 04:17 UTC (GitHub) und/oder externer Cron (cron-job.org, empfohl
                ─► Gemini: 1 Batch-Request (ab 81 Kandidaten 2) → je ID: relevance_score, category, summary
                   (+ thread_id bzw. new_thread_title: Zuordnung zu einem Themenstrang, im selben Request)
                ─► Podcasts mit Transkript (optional): 1 weiterer Request → je Folge: Score, Zusammenfassung, Kernaussagen
+               ─► Tagesbriefing kumulativ (mit Gedächtnis): + Meldungen/Podcast-Folgen früherer Läufe desselben Tages
+                  aus data/archive.json (kein Request) – Seite, Hörfassung und Deep Dive sehen den ganzen Tag
                ─► Deep Dive (optional): Strang mit viel Bewegung heute, sonst Fallback auf den höchsten Score heute
                   (Auswahl ohne KI) → Volltext-Auszüge der heutigen Meldungen + Timeline-Quellen (kein Request) →
                   Skript (1 Request, bei < 80 % der Mindestlänge bis zu 2 Nachbesserungen) → Gemini-TTS
@@ -155,9 +157,18 @@ Alles Fachliche steht in `config.yaml` und wird beim Laden validiert (Tippfehler
   verweist das Briefing beim betreffenden Thema mit einem Satz darauf – nur wenn der Deep Dive tatsächlich
   erzeugt wurde (er entsteht deshalb vor dem Briefing). Auf der Seite oben als Player mit aufklappbarem
   Transkript; die Seite lädt nicht neu, solange eine Folge läuft. Scheitert die Vertonung, erscheint die Seite
-  ohne Player. Abschalten: `audio.enabled: false`.
+  ohne Player. Die Hörfassung entsteht aus der **kumulierten** Meldungsliste des Tages (siehe Gedächtnis). Bei
+  wenig Material (weniger als `briefing.min_articles` Meldungen) richtet sich die Länge nach dem Material statt
+  künstlich zu strecken; Log und Step Summary zeigen dann „wenig Material“. **Weitere Läufe am selben Tag:** Es gibt
+  je lokalem Tag genau eine Briefing-Folge. Kamen seit der vorhandenen Folge weniger als
+  `audio.regenerate_min_new_items` (3) neue Meldungen bzw. Podcast-Folgen dazu, bleibt sie (kein Request, schont die
+  Quote; Step Summary: „beibehalten aus früherem Lauf heute“), sonst wird sie neu vertont und ersetzt die alte in
+  Seite, `episodes.json`, Feed und Release. Scheitert die Neuvertonung, bleibt die vorhandene Folge. `0` = immer neu
+  vertonen. Abschalten: `audio.enabled: false`.
 - **Deep Dive:** Abschnitt `deepdive` – ausführliche Zusatzfolge (`min_minutes`–`max_minutes`, Standard 12–20)
-  zu höchstens `max_per_day` Themensträngen. Auswahl deterministisch: Der Strang hat heute mindestens
+  zu höchstens `max_per_day` Themensträngen je lokalem Tag – über alle Läufe des Tages gezählt (Deep Dives des Tages
+  in `episodes.json`): Ein weiterer Lauf erzeugt keinen zweiten Deep Dive, holt einen fehlenden bzw. gescheiterten
+  aber nach; vorhandene Deep Dives des Tages bleiben auf der Seite. Auswahl deterministisch: Der Strang hat heute mindestens
   `min_items_today` Meldungen **oder** eine Meldung mit Score ≥ `min_max_score` (Wendepunkt), insgesamt
   mindestens `min_timeline_entries` Meldungen (Vorgeschichte aus `archive.json`) und wurde nicht innerhalb von
   `cooldown_days` schon vertont (vermerkt in `data/episodes.json`, `deepdive_log`). Vorrang: mehr Meldungen heute,
@@ -185,7 +196,9 @@ Alles Fachliche steht in `config.yaml` und wird beim Laden validiert (Tippfehler
   (60), Größenlimit `max_total_mb` (300; älteste zuerst; Pages erlaubt max. 1 GB). Bei ~3–4 MB Briefing + ~5–7 MB
   Deep Dive je Tag greift meist das Größenlimit (~30–60 Tage). `dist/podcast.xml` (RSS 2.0 + iTunes-Tags,
   `podcast:transcript`) enthält Briefing, Deep Dives („Deep Dive: …“) und ggf. Wochenrückblicke, Enclosures mit absoluter URL aus
-  `site.base_url` bzw. der Pages-URL. Abschalten: `episodes.enabled: false` (nur die heutige MP3, kein Feed).
+  `site.base_url` bzw. der Pages-URL. Je lokalem Tag eine Briefing-Folge: Eine neu vertonte Folge eines weiteren
+  Laufs ersetzt die des Tages im Index; der Workflow löscht das alte Asset, weil es nicht mehr im Index steht
+  (andere Tage bleiben unberührt). Abschalten: `episodes.enabled: false` (nur die heutige MP3, kein Feed).
 
   *Warum Release-Assets?* Pages-Deploys ersetzen die Seite komplett; die Dateien müssen also außerhalb von
   `dist/` überleben. Ein Branch mit MP3s würde die Git-Historie mit jeder Folge dauerhaft vergrößern (Löschen
@@ -195,7 +208,8 @@ Alles Fachliche steht in `config.yaml` und wird beim Laden validiert (Tippfehler
   Pages (gleiche Herkunft – CSP `media-src 'self'` bleibt, Feed-URLs bleiben stabil). Ohne lesbaren Index löscht
   der Workflow nichts; fehlen beim Wiederherstellen Dateien, fehlen sie nur in diesem Deploy im Feed.
 - **Gedächtnis:** Abschnitt `archive` – `data/archive.json` speichert je Tag die Meldungen der Seite (Titel, URL,
-  Quelle, Score, Kategorie, gekürzte Zusammenfassung, Strang) und Themenstränge (`threads`: stabile ID aus dem
+  Quelle, Score, Kategorie, Zusammenfassung gekürzt auf `summary_chars` (400), Veröffentlichungszeit `published`,
+  Strang) und Themenstränge (`threads`: stabile ID aus dem
   Titel, Titel, erstes/letztes Datum, kurzer Stand, Timeline mit Datum/Titel/URL/Quelle). Im Bewertungs-Request
   sieht Gemini die offenen Stränge (`history_days`, höchstens `max_threads_in_prompt`) und ordnet relevante
   Meldungen per `thread_id` zu oder schlägt einen neuen Strang vor; unbekannte IDs werden verworfen. Der
@@ -204,8 +218,14 @@ Alles Fachliche steht in `config.yaml` und wird beim Laden validiert (Tippfehler
   her, ohne darüber hinaus etwas zu ergänzen. Auf der Seite: „Teil von: … · seit … · n Meldungen“ ab zwei
   Meldungen je Strang. Bereinigung nach `retention_days`; Timeline je Strang höchstens `max_timeline_entries`.
   Podcast-Folgen werden (noch) keinen Strängen zugeordnet. Fehler im Archiv sind nur Warnungen (Lauf ohne
-  Historie). Größe: ca. 10–20 KB je Tag (eine Zeile je Meldung bzw. Strang). Abschalten: `archive.enabled: false`
-  (Verhalten wie ohne Archiv).
+  Historie). Größe: ca. 15–30 KB je Tag (eine Zeile je Meldung bzw. Strang). **Tagesbriefing kumulativ**
+  (`carry_over: true`): Jeder Lauf nimmt die schon archivierten Meldungen des aktuellen lokalen Tages
+  (`site.timezone`) wieder auf (Titel, URL, Quelle, Score, Kategorie, Zusammenfassung, Strang aus dem Archiv; ohne
+  gespeicherte Zeit – Einträge vor dieser Version – gilt 00:00 Uhr des Tages), ohne Dubletten per Schlüssel; Sortierung,
+  `max_items_on_page` und `max_items_per_source` gelten für die Gesamtliste. Podcast-Folgen der Seite liegen dafür
+  zusätzlich unter `podcasts` (nur der aktuelle Tag). Meldungen anderer Tage werden nie übernommen. `carry_over: false`
+  bzw. `archive.enabled: false`: wie früher zeigt jeder Lauf nur die seit dem letzten Lauf neuen Artikel, und jeder
+  Lauf erhält eine eigene Briefing-Folge. Abschalten: `archive.enabled: false` (Verhalten wie ohne Archiv).
 - **Archiv & Suche:** Abschnitt `pages` (braucht `archive`) – ohne LLM bei jedem Lauf neu aus `archive.json`
   (`dist/` ist flüchtig): `archiv/<YYYY-MM-DD>.html` je Tag (Meldungen nach Kategorie, Links nur `http(s)`),
   `archiv/index.html` mit Tagen, Wochenrückblicken, Themensträngen und Volltextsuche, `thema/<id>.html` mit der
@@ -311,8 +331,14 @@ Hauptlauf (täglich)
 
 - **Zeitplan:** GitHub-Cron `17 4 * * *` (**UTC** → 05:17 MEZ bzw. 06:17 MESZ) plus – empfohlen – der externe
   Auslöser (siehe unten). Pro Tag entsteht genau ein Briefing; der 2-h-Puffer im Zeitfenster fängt Verspätungen ab.
-- **Manuelle Läufe** („Run workflow“, Haken *force* gesetzt) laufen immer und ersetzen das aktuelle Briefing
-  durch die seit dem letzten Lauf neuen Artikel.
+- **Manuelle Läufe** („Run workflow“, Haken *force* gesetzt) laufen immer. Das Tagesbriefing ist kumulativ je lokalem
+  Kalendertag (`site.timezone`): Ein weiterer Lauf am selben Tag ergänzt die neuen Artikel zu den Meldungen der
+  früheren Läufe des Tages (aus `data/archive.json`), statt die Seite durch die wenigen neuen zu ersetzen –
+  `seen.json` sorgt weiter dafür, dass jeder Artikel nur einmal bewertet wird. Es bleibt bei einer Briefing-Folge je
+  Tag (neu vertont erst ab `audio.regenerate_min_new_items` neuen Meldungen) und höchstens `deepdive.max_per_day`
+  Deep Dives je Tag. Automatische Läufe (Cron, externer Auslöser) verhalten sich genauso, laufen aber nur, solange
+  das Briefing von heute noch nicht online ist. Ohne Archiv (`archive.enabled: false`) bzw. mit
+  `archive.carry_over: false` gilt das alte Verhalten: Die Seite zeigt nur die seit dem letzten Lauf neuen Artikel.
 - **Inaktivität:** In öffentlichen Repos deaktiviert GitHub Zeitpläne nach 60 Tagen ohne Repo-Aktivität.
   Der tägliche `seen.json`-Commit hält das Repo normalerweise aktiv; falls doch deaktiviert:
   Actions → Workflow → **Enable workflow**.

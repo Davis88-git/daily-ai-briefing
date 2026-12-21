@@ -102,7 +102,9 @@ jobs:
             python -m briefing
           fi
 
-      # Neue Folgen hochladen, aus dem Index gefallene löschen. Ohne lesbaren Index wird nichts gelöscht.
+      # Neue Folgen hochladen, aus dem Index gefallene löschen – dazu gehört bei einem weiteren Lauf am selben Tag die
+      # ersetzte Briefing-Folge dieses Tages (Folgen anderer Tage stehen weiter im Index und bleiben).
+      # Ohne lesbaren Index wird nichts gelöscht.
       - name: Persist podcast episodes
         env:
           GH_TOKEN: ${{ github.token }}

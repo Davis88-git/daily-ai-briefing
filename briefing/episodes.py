@@ -48,6 +48,16 @@ def transcript_text(turns: tuple[Turn, ...] | list[Turn]) -> str:
     return "\n\n".join(f"{t.speaker}: {t.text}" for t in turns) + "\n"
 
 
+def transcript_turns(text: str) -> list[tuple[str, str]]:
+    """Umkehrung von transcript_text: (Sprecher, Text) je Absatz; Absätze ohne „Name: “ werden übersprungen."""
+    turns = []
+    for block in text.split("\n\n"):
+        speaker, sep, said = block.strip().partition(": ")
+        if sep and speaker and said.strip():
+            turns.append((speaker, " ".join(said.split())))
+    return turns
+
+
 def _short(text: str, limit: int) -> str:
     text = " ".join(text.split())
     return text if len(text) <= limit else text[: limit - 1].rsplit(" ", 1)[0] + "…"
@@ -118,8 +128,27 @@ class EpisodeIndex:
             raise ValueError(f"{path} unlesbar: {exc}") from exc
         return cls(path, episodes, log)
 
-    def add(self, entry: EpisodeEntry) -> None:
-        self.episodes = [e for e in self.episodes if e.id != entry.id] + [entry]
+    def add(self, entry: EpisodeEntry, *, replace_day: bool = False) -> None:
+        """Neue Folge (ersetzt dieselbe ID). replace_day: ersetzt außerdem Briefing/Wochenrückblick desselben Tages
+        bzw. den Deep Dive desselben Strangs am selben Tag (weitere Läufe am Tag erzeugen keine zusätzliche Folge)."""
+        def same_slot(e: EpisodeEntry) -> bool:
+            if e.id == entry.id:
+                return True
+            if not replace_day or e.kind != entry.kind or e.date != entry.date:
+                return False
+            return entry.kind != "deepdive" or e.thread_id == entry.thread_id
+
+        self.episodes = [e for e in self.episodes if not same_slot(e)] + [entry]
+
+    def on_day(self, day: date, kind: str) -> list[EpisodeEntry]:
+        """Folgen einer Art an einem (lokalen) Tag, neueste zuerst."""
+        return sorted((e for e in self.episodes if e.kind == kind and e.date == day.isoformat()),
+                      key=lambda e: (e.published, e.id), reverse=True)
+
+    def deepdives_on(self, day: date) -> set[str]:
+        """Stränge mit Deep Dive an diesem Tag (Episoden und deepdive_log) – Tageszähler über mehrere Läufe."""
+        done = {e.thread_id or e.id for e in self.on_day(day, "deepdive")}
+        return done | {tid for tid, d in self.deepdive_log.items() if d == day.isoformat()}
 
     def note_deepdive(self, thread_id: str, day: date) -> None:
         self.deepdive_log[thread_id] = day.isoformat()

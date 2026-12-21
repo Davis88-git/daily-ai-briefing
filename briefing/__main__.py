@@ -13,11 +13,11 @@ from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo
 
-from .archive import ArchiveStore
-from .audio import AudioEpisode, DeepDiveRef, length_line, make_episode, mock_episode
+from .archive import ArchiveStore, slugify
+from .audio import AudioEpisode, DeepDiveRef, Turn, length_line, make_episode, mock_episode
 from .config import Config, ConfigError, load_config
 from .deepdive import DeepDivePlan, choose_deepdives, make_deepdive, mock_deepdive
-from .episodes import EpisodeIndex, entry_for, write_transcript
+from .episodes import EpisodeEntry, EpisodeIndex, entry_for, transcript_turns, write_transcript
 from .feeds import fetch_all, select_candidates
 from .llm import USAGE, LLMError, assess, digest_podcasts, make_client, mock_assess, mock_digest
 from .metrics import MetricsStore, run_entry, warnings_for
@@ -25,7 +25,9 @@ from .pages import issue_url, nav_links, render_archive, render_status, render_w
 from .podcast_feed import FEED_FILE, build_feed, resolve_base_url
 from .podcasts import fetch_shows, load_transcripts, select_episodes
 from .quality import fetch_fulltexts
-from .render import RunInfo, build_items, build_podcast_items, drop_covered, render_site, version_for
+from .render import (
+    RunInfo, build_items, build_podcast_items, drop_covered, merge_podcasts, render_site, select_items, version_for,
+)
 from .scout import ScoutStats, ScoutStore, safe_download, select_shadow, shadow_budget
 from .seen import SeenStore
 from .weekly import (
@@ -202,6 +204,17 @@ def describe_weekly(review: dict, lang: str) -> str:
     return head + ": " + " · ".join(t["title"] for t in review["themes"][:5])
 
 
+def reuse_episode(entry: EpisodeEntry, out_dir: Path) -> AudioEpisode | None:
+    """Folge eines früheren Laufs von heute für die Seite; ohne Daten, die Datei liegt bereits in out_dir."""
+    if not (out_dir / entry.file).is_file():
+        return None
+    turns: tuple[Turn, ...] = ()
+    if entry.transcript_file and (out_dir / entry.transcript_file).is_file():
+        text = (out_dir / entry.transcript_file).read_text(encoding="utf-8")
+        turns = tuple(Turn(speaker, said) for speaker, said in transcript_turns(text))
+    return AudioEpisode(entry.file, entry.title, entry.seconds, turns, b"", entry.kind, entry.thread_id)
+
+
 def run(args: argparse.Namespace) -> int:
     cfg = load_config(args.config)
     now = datetime.now(timezone.utc)
@@ -327,12 +340,32 @@ def run(args: argparse.Namespace) -> int:
         podcast_items = build_podcast_items([e for e, _ in loaded], digested, cfg)
 
     items = drop_covered(build_items(candidates, assessments, cfg), podcast_items)
+    new_podcasts = len(podcast_items)
 
-    history, badges = [], {}
+    history, badges, carried = [], {}, 0
     if archive is not None:
         try:
             # Nur im Speicher; gespeichert wird erst nach erfolgreichem Rendering.
-            items = archive.record(items, assessments, today, cfg.archive)
+            merged, day_podcasts, earlier = items, podcast_items, set()
+            if cfg.archive.carry_over:
+                # Tagesbriefing kumulativ: Meldungen/Folgen früherer Läufe desselben lokalen Tages bleiben auf der Seite.
+                day_podcasts = merge_podcasts(
+                    podcast_items, archive.day_podcasts(today, cfg.site.timezone, [p.url for p in podcast_items])
+                )
+                previous = archive.day_items(
+                    today, cfg.site.timezone, cfg.categories, cfg.filter.min_score, {i.key for i in items}
+                )
+                earlier = {i.key for i in previous}
+                merged = select_items(drop_covered(items + previous, day_podcasts), cfg)
+                archive.record_podcasts(podcast_items, today, cfg.archive)
+            fresh = archive.record([i for i in merged if i.key not in earlier], assessments, today, cfg.archive)
+            by_key = {i.key: i for i in fresh}
+            items = [by_key.get(i.key, i) for i in merged]
+            podcast_items = day_podcasts
+            carried = sum(1 for i in items if i.key in earlier)
+            if cfg.archive.carry_over:
+                log.info("Tagesbriefing %s: %d neue + %d Meldung(en) aus früheren Läufen heute, %d Podcast-Folge(n) "
+                         "(%d neu)", today, len(items) - carried, carried, len(podcast_items), new_podcasts)
             history = archive.history(items, today, cfg.archive.history_days)
             badges = archive.badges(items)
             log.info("Archiv: %d Meldung(en) mit Strang, %d Strang/Stränge mit Vorgeschichte",
@@ -341,9 +374,20 @@ def run(args: argparse.Namespace) -> int:
             archive_failed("fortschreiben", exc)
             archive, history, badges = None, [], {}
 
+    # Weiterer Lauf am selben Tag: vorhandene Briefing-Folge behalten, solange kaum Neues dazukam (schont die Quote).
+    # Nur kumulativ (Carry-over aktiv) – sonst erhält jeder Lauf wie bisher eine eigene Folge.
+    cumulative = archive is not None and cfg.archive.carry_over
+    fresh_material = len(items) - carried + new_podcasts
+    previous_entry = None
+    if cumulative and episode_index is not None:
+        previous_entry = (episode_index.on_day(today, "briefing") or [None])[0]
+    previous_audio = reuse_episode(previous_entry, args.out) if previous_entry else None
+    threshold = cfg.audio.regenerate_min_new_items
+    keep_briefing = bool(previous_audio and threshold and fresh_material < threshold)
+
     # Volltext nur als Kontext für die Skripte (kein zusätzlicher Request, siehe quality.py).
     fulltexts = 0
-    if cfg.quality.fulltext_top_n and cfg.audio.enabled and items:
+    if cfg.quality.fulltext_top_n and cfg.audio.enabled and items and not keep_briefing:
         try:
             texts = fetch_fulltexts(items, cfg, safe_download)
             items = [replace(i, context=texts[i.key]) if i.key in texts else i for i in items]
@@ -363,7 +407,9 @@ def run(args: argparse.Namespace) -> int:
         deepdive_skipped = "keine Meldungen auf der Seite"
     else:
         try:
-            selection = choose_deepdives(items, archive, episode_index.deepdive_log, cfg, today)
+            # Tageslimit über alle Läufe des Tages; ein fehlgeschlagener Deep Dive steht nicht im Index und wird nachgeholt.
+            done_today = frozenset(episode_index.deepdives_on(today))
+            selection = choose_deepdives(items, archive, episode_index.deepdive_log, cfg, today, done_today)
             plans, deepdive_skipped = selection.plans, selection.skipped_reason
         except Exception as exc:
             log.warning("Deep-Dive-Auswahl fehlgeschlagen: %s", exc, exc_info=True)
@@ -391,22 +437,47 @@ def run(args: argparse.Namespace) -> int:
             deepdive_skipped = "; ".join(failures)
     refs = [DeepDiveRef(plan.thread_id, plan.story, tuple(i.key for i in plan.items) if plan.adhoc else ())
             for plan, _ in deepdives]
+    # Deep Dives früherer Läufe von heute bleiben auf der Seite; das Briefing darf auf sie verweisen.
+    earlier_deepdives: list[AudioEpisode] = []
+    if cumulative and episode_index is not None:
+        made = {plan.thread_id for plan, _ in deepdives}
+        for entry in episode_index.on_day(today, "deepdive"):
+            episode = reuse_episode(entry, args.out) if entry.thread_id not in made else None
+            if episode is None:
+                continue
+            earlier_deepdives.append(episode)
+            thread = archive.threads.get(entry.thread_id or "") if archive is not None else None
+            keys = tuple(i.key for i in items if not i.thread_id and slugify(i.title) == entry.thread_id)
+            refs.append(DeepDiveRef(entry.thread_id or entry.id, thread.title if thread else entry.title, keys))
 
-    audio = None
+    audio, audio_kept, audio_note = None, False, ""
     if cfg.audio.enabled and (items or podcast_items):
-        if args.dry_run:
-            audio = mock_episode(items, podcast_items, cfg, version_for(now), history, refs)
+        if keep_briefing:
+            audio, audio_kept = previous_audio, True
+            audio_note = f"beibehalten aus früherem Lauf heute ({fresh_material} neu < regenerate_min_new_items {threshold})"
+            log.info("Hörfassung: Folge %s bleibt – %s", previous_entry.id, audio_note)
         else:
-            try:
-                audio, audio_models = make_episode(
-                    items, podcast_items, cfg, version_for(now), client=client, history=history, deep_dives=refs
-                )
-                models.extend(audio_models)
-            except Exception as exc:
-                # Optionaler Teil: die Seite erscheint auch ohne Hörfassung.
-                log.warning("Audio übersprungen: %s", exc, exc_info=not isinstance(exc, LLMError))
-                annotate("warning", f"Audio übersprungen: {exc}"[:500])
-                notes.append("🎧 Die Hörfassung konnte heute nicht erzeugt werden.")
+            if len(items) < cfg.audio.briefing.min_articles:
+                audio_note = (f"wenig Material: {len(items)} Meldung(en) < audio.briefing.min_articles "
+                              f"{cfg.audio.briefing.min_articles}, Länge nach Material")
+                log.info("Hörfassung: %s", audio_note)
+            if args.dry_run:
+                audio = mock_episode(items, podcast_items, cfg, version_for(now), history, refs)
+            else:
+                try:
+                    audio, audio_models = make_episode(
+                        items, podcast_items, cfg, version_for(now), client=client, history=history, deep_dives=refs
+                    )
+                    models.extend(audio_models)
+                except Exception as exc:
+                    # Optionaler Teil: die Seite erscheint auch ohne (neue) Hörfassung.
+                    log.warning("Audio übersprungen: %s", exc, exc_info=not isinstance(exc, LLMError))
+                    annotate("warning", f"Audio übersprungen: {exc}"[:500])
+                    if previous_audio is not None:
+                        audio, audio_kept = previous_audio, True
+                        audio_note = "Neuvertonung fehlgeschlagen, Folge des früheren Laufs von heute bleibt"
+                    else:
+                        notes.append("🎧 Die Hörfassung konnte heute nicht erzeugt werden.")
 
     weekly_audio, weekly_review, weekly_line = None, None, "–"
     if weekly_store is not None:
@@ -424,18 +495,25 @@ def run(args: argparse.Namespace) -> int:
                 weekly_line = "fehlgeschlagen"
         weekly_store.prune(today, cfg.weekly.retention_weeks)
 
-    published = ([(audio, describe_briefing(items, podcast_items, cfg.audio.language))] if audio else []) + [
+    published = ([(audio, describe_briefing(items, podcast_items, cfg.audio.language))]
+                 if audio and not audio_kept else []) + [
         (episode, describe_deepdive(plan, cfg.audio.language)) for plan, episode in deepdives
     ]
     if weekly_audio is not None and weekly_review is not None:
         published.append((weekly_audio, describe_weekly(weekly_review, cfg.audio.language)))
+    page_weekly = weekly_audio
+    if page_weekly is None and cumulative and episode_index is not None:
+        page_weekly = next((ep for e in episode_index.on_day(today, "weekly") if (ep := reuse_episode(e, args.out))), None)
     today_files = {name for e, _ in published for name in (e.filename, e.filename.removesuffix(".mp3") + ".txt")}
     keep_files: set[str] = set()
     feed_url, feed_xml = None, None
     if episode_index is not None:
         try:
             for episode, description in published:
-                episode_index.add(entry_for(episode, today, now, description))
+                episode_index.add(entry_for(episode, today, now, description), replace_day=cumulative)
+            if audio_kept and previous_entry is not None:
+                # Ältere Briefing-Folgen desselben Tages (z. B. aus früheren Versionen) fallen weg.
+                episode_index.add(previous_entry, replace_day=True)
             for plan, _ in deepdives:
                 episode_index.note_deepdive(plan.thread_id, today)
             removed = episode_index.prune(
@@ -528,13 +606,13 @@ def run(args: argparse.Namespace) -> int:
         podcasts=podcast_items,
         audio=audio,
         threads=badges,
-        deepdives=[episode for _, episode in deepdives],
+        deepdives=[episode for _, episode in deepdives] + earlier_deepdives,
         keep_files=keep_files,
         feed_url=feed_url,
         links=nav_links(cfg, archive=archive_ok, week=latest_week, status=status_ok),
         topic_ids=topics,
         feedback_issue_url=issue_url(cfg) if cfg.feedback.enabled else None,
-        weekly_audio=weekly_audio,
+        weekly_audio=page_weekly,
     )
     if episode_index is not None:
         for episode, _ in published:
@@ -600,6 +678,11 @@ def run(args: argparse.Namespace) -> int:
                 part_failed("Kennzahlen", "speichern", exc)
 
     wpm = cfg.audio.words_per_minute
+    audio_cell = "–"
+    if audio is not None:
+        audio_cell = length_line(audio, wpm) + ("" if audio_kept else f", {len(audio.data) / 1e6:.1f} MB")
+    if audio_note:
+        audio_cell = f"{audio_cell} – {audio_note}" if audio is not None else audio_note
     deepdive_cell = "; ".join(f"{length_line(e, wpm)} {p.story}" for p, e in deepdives) or (
         f"– (kein Deep Dive: {deepdive_skipped})" if cfg.deepdive.enabled and deepdive_skipped else "–"
     )
@@ -613,9 +696,10 @@ def run(args: argparse.Namespace) -> int:
         f"| Artikel im Zeitfenster | {in_window} |",
         f"| Neue Kandidaten | {len(candidates)} |",
         f"| Bewertet | {checked} |",
-        f"| Auf der Seite (Score ≥ {cfg.filter.min_score}) | {len(items)} |",
+        f"| Auf der Seite (Score ≥ {cfg.filter.min_score}) | {len(items)}"
+        f"{f' ({len(items) - carried} neu, {carried} aus früheren Läufen heute)' if cumulative else ''} |",
         f"| Podcast-Folgen ausgewertet / auf der Seite | {len(digested)} / {len(podcast_items)} |",
-        f"| Hörfassung | {f'{length_line(audio, wpm)}, {len(audio.data) / 1e6:.1f} MB' if audio else '–'} |",
+        f"| Hörfassung | {audio_cell.replace('|', '/')} |",
         f"| Deep Dive(s) | {deepdive_cell} |",
         f"| Modell(e) | {', '.join(dict.fromkeys(models)) or ('Dry-Run' if args.dry_run else '–')} |",
         f"| seen.json | +{added} / −{pruned} |",

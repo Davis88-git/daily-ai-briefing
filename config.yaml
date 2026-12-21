@@ -221,6 +221,7 @@ audio:
   words_per_minute: 150            # Umrechnung Minuten <-> Wörter für die Längenvorgabe
   min_ratio: 0.8                   # Mindestlänge: Anteil am Ziel (Deep Dive: an min_minutes)
   length_retries: 2                # Nachbesserungs-Requests, wenn das Skript zu kurz ist (0 = aus)
+  regenerate_min_new_items: 3      # weiterer Lauf am selben Tag: Briefing erst ab N neuen Meldungen/Folgen neu vertonen (0 = immer)
   tts_model: "gemini-3.8-flash-tts"
   tts_fallback: "gemini-3.8-flash-lite-tts"
   max_words_per_request: 650       # ~4–5 Min. je TTS-Request (Limit ~11 Min. Ausgabe je Request)
@@ -235,13 +236,17 @@ audio:
       style: "calm, knowledgeable tech analyst"
 # Gedächtnis (data/archive.json): Meldungen der Seite und Themenstränge mit Timeline. Gemini ordnet neue
 # Meldungen im Bewertungs-Request offenen Strängen zu (kein Zusatz-Request); die Hörfassung bekommt die
-# Vorgeschichte und stellt Rückbezüge her. enabled: false = Verhalten wie ohne Archiv.
+# Vorgeschichte und stellt Rückbezüge her. Das Tagesbriefing ist kumulativ (carry_over): weitere Läufe am selben
+# Tag (site.timezone) zeigen alle Meldungen des Tages, nicht nur die neuen. enabled: false = Verhalten wie ohne
+# Archiv (jeder Lauf zeigt nur die seit dem letzten Lauf neuen Artikel).
 archive:
   enabled: true
   retention_days: 90               # Meldungen und inaktive Stränge älter als N Tage werden bereinigt
   history_days: 45                 # Stränge/Vorgeschichte der letzten N Tage fließen in die Prompts
   max_threads_in_prompt: 40        # offene Stränge im Bewertungs-Request (neueste zuerst; begrenzt Tokens)
   max_timeline_entries: 20         # gespeicherte Meldungen je Strang (älteste fallen heraus)
+  carry_over: true                 # Meldungen/Podcast-Folgen früherer Läufe von heute bleiben auf Seite und in den Folgen
+  summary_chars: 400               # gespeicherte Zusammenfassung je Meldung (für Seite und Skripte weiterer Läufe)
 # Deep Dive: ausführliche Zusatzfolge zu einem Themenstrang mit viel Bewegung heute (Hintergrund, Chronologie,
 # Einordnung, offene Fragen) aus Timeline, heutigen Meldungen und deren Volltext-Auszügen. Optional: scheitert es,
 # erscheinen Briefing und Seite trotzdem. Das Briefing verweist nur auf tatsächlich erzeugte Deep Dives.
@@ -250,7 +255,7 @@ archive:
 # der Step Summary und auf status.html. Braucht audio, archive und episodes. enabled: false = nur das Briefing.
 deepdive:
   enabled: true
-  max_per_day: 1
+  max_per_day: 1                   # je lokalem Tag über alle Läufe (fehlgeschlagene werden nachgeholt)
   min_items_today: 2               # Auslöser: mindestens N Meldungen des Strangs heute …
   min_max_score: 9                 # … oder eine heutige Meldung mit Score >= N (Wendepunkt)
   min_timeline_entries: 2          # und der Strang hat insgesamt mindestens N Meldungen (Vorgeschichte)

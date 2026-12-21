@@ -8,24 +8,25 @@ import logging
 import os
 import re
 import unicodedata
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import asdict, dataclass, field, replace
-from datetime import date, timedelta
+from datetime import date, datetime, time, timedelta, timezone
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 from .config import Archive as ArchiveConfig
-from .feeds import truncate
+from .feeds import normalize_url, truncate
 from .llm import Assessment
-from .render import BriefingItem, ThreadBadge
+from .render import BriefingItem, PodcastItem, ThreadBadge
 
 log = logging.getLogger(__name__)
 
 VERSION = 1
 MAX_SLUG_CHARS = 60
 MAX_STATUS_CHARS = 160
-MAX_DAY_SUMMARY_CHARS = 200
 HISTORY_PER_THREAD = 3
 _SENTENCE_END = re.compile(r"(?<=[.!?])\s+")
+_STAMP = "%Y-%m-%dT%H:%M:%SZ"
 
 
 @dataclass
@@ -81,6 +82,26 @@ def _iso(value: object) -> str:
     return date.fromisoformat(str(value)).isoformat()
 
 
+def _stamp(value: datetime) -> str:
+    return value.astimezone(timezone.utc).strftime(_STAMP)
+
+
+def _when(value: object, fallback: datetime) -> datetime:
+    """Gespeicherter UTC-Zeitpunkt; ältere Einträge ohne Feld (oder unlesbar) bekommen fallback."""
+    try:
+        parsed = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+    except ValueError:
+        return fallback
+    return parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)
+
+
+def _int(value: object, default: int = 0) -> int:
+    try:
+        return int(value)  # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        return default
+
+
 def status_from(item: BriefingItem) -> str:
     """Deterministischer Strang-Stand: erster Satz der neuesten Zusammenfassung (sonst Feed-Titel)."""
     text = " ".join((item.summary or item.title).split())
@@ -92,6 +113,8 @@ class ArchiveStore:
     path: Path
     threads: dict[str, Thread] = field(default_factory=dict)
     days: dict[str, list[dict]] = field(default_factory=dict)
+    # Podcast-Folgen der Seite je Tag – nur für weitere Läufe am selben Tag (Carry-over), nur der aktuelle Tag bleibt.
+    podcasts: dict[str, list[dict]] = field(default_factory=dict)
 
     @classmethod
     def load(cls, path: Path) -> ArchiveStore:
@@ -116,10 +139,14 @@ class ArchiveStore:
                 _iso(day): [dict(entry) for entry in entries if isinstance(entry, dict)]
                 for day, entries in (data.get("days") or {}).items()
             }
+            podcasts = {
+                _iso(day): [dict(entry) for entry in entries if isinstance(entry, dict)]
+                for day, entries in (data.get("podcasts") or {}).items()
+            }
         except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
             log.warning("%s unlesbar (%s) – starte ohne Historie", path, exc)
             return cls(path)
-        return cls(path, threads, days)
+        return cls(path, threads, days, podcasts)
 
     def prune(self, today: date, retention_days: int) -> tuple[int, int]:
         """Entfernt Tage und inaktive Stränge außerhalb der Aufbewahrung. Rückgabe: (Stränge, Tage)."""
@@ -130,6 +157,7 @@ class ArchiveStore:
         old_days = [day for day in self.days if day < cutoff]
         for day in old_days:
             del self.days[day]
+        self.podcasts = {day: entries for day, entries in self.podcasts.items() if day >= today.isoformat()}
         return len(stale), len(old_days)
 
     def prompt_threads(self, today: date, cfg: ArchiveConfig) -> list[dict[str, str]]:
@@ -183,7 +211,7 @@ class ArchiveStore:
                 entry = {
                     "key": item.key, "title": item.title, "url": item.url, "source": item.source,
                     "score": item.score, "category": item.category,
-                    "summary": truncate(item.summary, MAX_DAY_SUMMARY_CHARS),
+                    "summary": truncate(item.summary, cfg.summary_chars), "published": _stamp(item.published),
                 }
                 if thread_id:
                     entry["thread_id"] = thread_id
@@ -193,6 +221,65 @@ class ArchiveStore:
         if not day_items:
             del self.days[day]
         return [replace(i, thread_id=resolved[i.key]) for i in items]
+
+    def day_items(
+        self, today: date, tz: str, categories: Sequence[str], min_score: int, exclude: Iterable[str] = ()
+    ) -> list[BriefingItem]:
+        """Bereits archivierte Meldungen des (lokalen) Tages als Seitenmeldungen (Carry-over weiterer Läufe).
+
+        Ohne gespeicherte Veröffentlichungszeit (ältere Einträge) gilt 00:00 Uhr Ortszeit des Tages; unbekannte
+        Kategorien landen in der Auffangkategorie (letzte), Meldungen unter min_score entfallen.
+        """
+        fallback = datetime.combine(today, time(), tzinfo=ZoneInfo(tz))
+        skip = set(exclude)
+        result: list[BriefingItem] = []
+        for entry in self.days.get(today.isoformat(), []):
+            key, title, url = str(entry.get("key") or ""), str(entry.get("title") or ""), str(entry.get("url") or "")
+            score = _int(entry.get("score"))
+            if not key or not title or not url or key in skip or score < min_score:
+                continue
+            category = str(entry.get("category") or "")
+            thread_id = str(entry.get("thread_id") or "") or None
+            result.append(BriefingItem(
+                title, url, str(entry.get("source") or ""), _when(entry.get("published"), fallback),
+                category if category in categories else categories[-1], score, str(entry.get("summary") or ""),
+                key, thread_id if thread_id in self.threads else None,
+            ))
+            skip.add(key)
+        return result
+
+    def record_podcasts(self, items: Sequence[PodcastItem], today: date, cfg: ArchiveConfig) -> None:
+        """Legt die Podcast-Folgen der Seite für weitere Läufe am selben Tag ab (ohne Dubletten per URL)."""
+        if not items:
+            return
+        entries = self.podcasts.setdefault(today.isoformat(), [])
+        known = {normalize_url(str(e.get("url") or "")) for e in entries}
+        for item in items:
+            if normalize_url(item.url) in known:
+                continue
+            entries.append({
+                "title": item.title, "url": item.url, "show": item.show, "published": _stamp(item.published),
+                "duration": item.duration_minutes, "score": item.score,
+                "summary": truncate(item.summary, cfg.summary_chars), "points": list(item.key_points),
+            })
+            known.add(normalize_url(item.url))
+
+    def day_podcasts(self, today: date, tz: str, exclude_urls: Iterable[str] = ()) -> list[PodcastItem]:
+        fallback = datetime.combine(today, time(), tzinfo=ZoneInfo(tz))
+        skip = {normalize_url(u) for u in exclude_urls}
+        result: list[PodcastItem] = []
+        for entry in self.podcasts.get(today.isoformat(), []):
+            title, url = str(entry.get("title") or ""), str(entry.get("url") or "")
+            if not title or not url or normalize_url(url) in skip:
+                continue
+            duration = _int(entry.get("duration"), 0) or None
+            points = tuple(str(p) for p in entry.get("points") or [] if str(p).strip())
+            result.append(PodcastItem(
+                title, url, str(entry.get("show") or ""), _when(entry.get("published"), fallback), duration,
+                _int(entry.get("score")), str(entry.get("summary") or ""), points,
+            ))
+            skip.add(normalize_url(url))
+        return result
 
     def history(self, items: list[BriefingItem], today: date, history_days: int) -> list[ThreadHistory]:
         """Vorgeschichte (vor heute, innerhalb history_days) der Stränge heutiger Meldungen."""
@@ -247,7 +334,12 @@ class ArchiveStore:
         days = ",\n".join(
             f"{line(day)}:[\n" + ",\n".join(line(e) for e in self.days[day]) + "\n]" for day in sorted(self.days)
         )
-        text = f'{{"version":{VERSION},\n"threads":[\n{threads}\n],\n"days":{{\n{days}\n}}}}\n'
+        podcasts = ",\n".join(
+            f"{line(day)}:[\n" + ",\n".join(line(e) for e in self.podcasts[day]) + "\n]"
+            for day in sorted(self.podcasts) if self.podcasts[day]
+        )
+        tail = f',\n"podcasts":{{\n{podcasts}\n}}' if podcasts else ""
+        text = f'{{"version":{VERSION},\n"threads":[\n{threads}\n],\n"days":{{\n{days}\n}}{tail}}}\n'
         self.path.parent.mkdir(parents=True, exist_ok=True)
         tmp = self.path.with_name(self.path.name + ".tmp")
         tmp.write_text(text, encoding="utf-8", newline="\n")

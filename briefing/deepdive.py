@@ -34,9 +34,9 @@ WORDS_PER_EXTRA_ENTRY = 120
 # Anteile am Wortziel je Abschnitt (Begrüßung, Hintergrund, Chronologie, Einordnung, offene Fragen, Abschied).
 SECTIONS = (("welcome and why it matters today", 0.05), ("background", 0.2), ("chronology", 0.3),
             ("analysis", 0.3), ("open questions", 0.1), ("sign-off", 0.05))
-_MOVEMENT, _HISTORY, _COOLDOWN, _UNKNOWN = (
+_MOVEMENT, _HISTORY, _COOLDOWN, _UNKNOWN, _DONE = (
     "zu wenig Bewegung heute (min_items_today/min_max_score)", "zu wenig Vorgeschichte (min_timeline_entries)",
-    "im Cooldown (cooldown_days)", "nicht im Archiv",
+    "im Cooldown (cooldown_days)", "nicht im Archiv", "heute schon vertont",
 )
 
 
@@ -87,15 +87,22 @@ def select_deepdives(
     cfg: Config,
     today: date,
     rejected: dict[str, tuple[str, str]] | None = None,
+    *,
+    limit: int | None = None,
+    done_today: frozenset[str] = frozenset(),
 ) -> list[DeepDivePlan]:
     """Stränge mit viel Bewegung heute (Anzahl oder Wendepunkt) und Vorgeschichte, ohne Cooldown, beste zuerst.
 
-    rejected (optional) sammelt je verworfenem Strang (Kategorie, Detail) für das Protokoll.
+    rejected (optional) sammelt je verworfenem Strang (Kategorie, Detail) für das Protokoll. limit: noch freie
+    Deep Dives heute (Standard max_per_day); done_today: Stränge, die heute schon einen Deep Dive haben.
     """
     dd = cfg.deepdive
     rejected = rejected if rejected is not None else {}
     plans: list[DeepDivePlan] = []
     for thread_id, members in _by_thread(items).items():
+        if thread_id in done_today:
+            rejected[thread_id] = (_DONE, "Deep Dive aus einem früheren Lauf heute")
+            continue
         thread = archive.threads.get(thread_id)
         if thread is None:
             rejected[thread_id] = (_UNKNOWN, "Strang fehlt in archive.json")
@@ -114,7 +121,7 @@ def select_deepdives(
             continue
         plans.append(DeepDivePlan(thread_id, thread.title, tuple(members), tuple(archive.timeline(thread_id, today))))
     plans.sort(key=lambda p: (-len(p.items), -p.score_sum, -p.max_score, -len(p.timeline), p.thread_id))
-    return plans[: dd.max_per_day]
+    return plans[: dd.max_per_day if limit is None else limit]
 
 
 def fallback_deepdive(
@@ -123,6 +130,7 @@ def fallback_deepdive(
     last_deepdive: Mapping[str, str],
     cfg: Config,
     today: date,
+    done_today: frozenset[str] = frozenset(),
 ) -> tuple[DeepDivePlan | None, str]:
     """Strang bzw. Einzelmeldung mit der höchsten Gewichtung heute (Max-Score ≥ fallback_min_score, ohne Cooldown).
 
@@ -152,9 +160,9 @@ def fallback_deepdive(
     if not strong:
         best = max(p.max_score for p in candidates.values())
         return None, f"höchster Score heute {best} < fallback_min_score {dd.fallback_min_score}"
-    free = [p for p in strong if not _cooldown(p.thread_id, last_deepdive, dd, today)]
+    free = [p for p in strong if not _cooldown(p.thread_id, last_deepdive, dd, today) and p.thread_id not in done_today]
     if not free:
-        return None, f"alle {len(strong)} Kandidaten mit Score ≥ {dd.fallback_min_score} im Cooldown"
+        return None, f"alle {len(strong)} Kandidaten mit Score ≥ {dd.fallback_min_score} im Cooldown bzw. heute schon vertont"
     free.sort(key=lambda p: (-p.score_sum, -p.max_score, -len(p.items), -len(p.timeline), p.thread_id))
     return free[0], ""
 
@@ -165,16 +173,24 @@ def choose_deepdives(
     last_deepdive: Mapping[str, str],
     cfg: Config,
     today: date,
+    done_today: frozenset[str] = frozenset(),
 ) -> DeepDiveSelection:
-    """Reguläre Auswahl; greift sie nicht, der Fallback (deepdive.fallback). Ohne Plan: nachvollziehbarer Grund."""
+    """Reguläre Auswahl; greift sie nicht, der Fallback (deepdive.fallback). Ohne Plan: nachvollziehbarer Grund.
+
+    Tageslimit über alle Läufe: max_per_day abzüglich done_today (Stränge mit Deep Dive heute).
+    """
+    remaining = cfg.deepdive.max_per_day - len(done_today)
+    if remaining <= 0:
+        return DeepDiveSelection([], f"Tageslimit erreicht: heute schon {len(done_today)} Deep Dive(s) "
+                                     f"(max_per_day {cfg.deepdive.max_per_day})")
     rejected: dict[str, tuple[str, str]] = {}
-    plans = select_deepdives(items, archive, last_deepdive, cfg, today, rejected)
+    plans = select_deepdives(items, archive, last_deepdive, cfg, today, rejected, limit=remaining, done_today=done_today)
     for thread_id, (category, detail) in rejected.items():
         log.info("Deep Dive: Strang %s verworfen – %s (%s)", thread_id, category, detail)
     if plans:
         return DeepDiveSelection(plans)
     if cfg.deepdive.fallback:
-        plan, why = fallback_deepdive(items, archive, last_deepdive, cfg, today)
+        plan, why = fallback_deepdive(items, archive, last_deepdive, cfg, today, done_today)
         if plan is not None:
             log.info("Deep Dive: Fallback auf %s %s (Max-Score %d, Score-Summe %d)",
                      "Einzelmeldung" if plan.adhoc else "Strang", plan.thread_id, plan.max_score, plan.score_sum)

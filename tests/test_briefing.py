@@ -39,7 +39,7 @@ from briefing.feeds import Article, FeedResult, _download, article_key, fetch_al
 from briefing.guard import decide, published_today
 from briefing.llm import Assessment, LLMError, assess, parse_assessments, split_chunks
 from briefing.podcasts import Episode, ShowResult, episode_key, parse_show, transcript_to_text
-from briefing.render import BriefingItem, RunInfo, ThreadBadge, build_items, csp_hash, render_site
+from briefing.render import BriefingItem, PodcastItem, RunInfo, ThreadBadge, build_items, csp_hash, render_site
 from briefing.scout import (
     Candidate, GitHub, GitHubError, Report, ScoutStats, ScoutStore, UnsafeURL, add_candidates, add_feed_to_config,
     check_url, collect_mentions, discover_feed, evaluate_shadow, known_sites, run_scout, safe_download, shadow_budget,
@@ -674,7 +674,9 @@ class ScriptLengthTests(unittest.TestCase):
                              ("    max_tts_requests: 6", "    max_tts_requests: 2"),
                              ("    min_minutes: 5", "    min_minutes: 20"), ("  fallback: true", "  fallbak: true"),
                              ("  fallback_min_score: 8", "  fallback_min_score: 11"),
-                             ("  fulltext_max_articles: 8", "  fulltext_max_articles: 99")):
+                             ("  fulltext_max_articles: 8", "  fulltext_max_articles: 99"),
+                             ("  regenerate_min_new_items: 3", "  regenerate_min_new_items: -1"),
+                             ("  summary_chars: 400", "  summary_chars: 50"), ("  carry_over: true", "  cary_over: true")):
                 self.assertIn(old, base)
                 path.write_text(base.replace(old, bad, 1), encoding="utf-8")
                 with self.assertRaises(ConfigError, msg=bad):
@@ -1749,6 +1751,149 @@ class MetricsTests(unittest.TestCase):
             path.write_text("{kaputt", encoding="utf-8")
             with self.assertRaises(ValueError):
                 MetricsStore.load(path)
+
+
+class FixedClock(datetime):
+    """Ersetzt datetime in briefing.__main__: mehrere Läufe zu festen Zeitpunkten."""
+    current = NOW
+
+    @classmethod
+    def now(cls, tz=None):
+        return cls.current if tz is None else cls.current.astimezone(tz)
+
+
+def page_has(html: str, n: int) -> bool:
+    return f'href="https://example.com/a/{n}"' in html
+
+
+class DailyCarryOverTests(unittest.TestCase):
+    TURNS = (Turn("Alex", "Hallo zusammen"), Turn("Mia", "Bis morgen"))
+
+    def run_at(self, tmp: Path, cfg: Config, now: datetime, articles: list[Article], verdicts: dict,
+               make_episode: MagicMock | None = None, make_deepdive: MagicMock | None = None) -> None:
+        FixedClock.current = now
+        never = MagicMock(side_effect=AssertionError("nicht aufrufen"))
+        with patch("briefing.__main__.datetime", FixedClock), \
+                patch("briefing.__main__.load_config", return_value=cfg), \
+                patch("briefing.__main__.make_client", return_value=object()), \
+                patch("briefing.__main__.fetch_all", return_value=[FeedResult(cfg.feeds[0], "Test", ok=True, articles=articles)]), \
+                patch("briefing.__main__.assess", return_value=(verdicts, ["m"])), \
+                patch("briefing.__main__.make_episode", make_episode or never), \
+                patch("briefing.__main__.make_deepdive", make_deepdive or never):
+            args = SimpleNamespace(config=None, seen=tmp / "seen.json", archive=tmp / "archive.json",
+                                   episodes=tmp / "episodes.json", out=tmp / "out", dry_run=False)
+            self.assertEqual(briefing_main.run(args), briefing_main.EXIT_OK)
+
+    def episode_mock(self) -> MagicMock:
+        return MagicMock(side_effect=lambda items, pods, cfg, version, **kw: (
+            AudioEpisode(f"briefing-{version}.mp3", "Heute", 300, self.TURNS, b"ID3b"), ["m"]))
+
+    def test_rerun_carries_todays_archive_items_once_and_uses_local_day(self):
+        cfg = make_config().model_copy(update={"archive": Archive()})
+
+        def entry(n: int, **extra) -> dict:
+            a = make_article(n)
+            return {"key": a.key, "title": a.title, "url": a.url, "source": f"Quelle {n}", "score": 8,
+                    "category": "Modelle", "summary": f"Früher {n}.", **extra}
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            ArchiveStore(tmp / "archive.json", days={
+                "2026-12-20": [entry(90)],  # UTC-Datum des Laufs, lokal aber gestern
+                "2026-12-21": [entry(1, published="2026-12-20T23:05:00Z"), entry(2, category="Gibt es nicht"), entry(3)],
+            }).save()
+            new = [make_article(n) for n in (3, 4, 5)]  # 3 steht schon im Archiv: keine Dublette, frische Fassung
+            verdicts = {a.key: Assessment(9, "Modelle", f"Neu {a.title}.") for a in new}
+            # 23:30 UTC am 20.12. = 00:30 Uhr am 21.12. (Europe/Berlin)
+            self.run_at(tmp, cfg, datetime(2026, 12, 20, 23, 30, tzinfo=timezone.utc), new, verdicts)
+            html = (tmp / "out" / "index.html").read_text(encoding="utf-8")
+            self.assertEqual([n for n in (1, 2, 3, 4, 5, 90) if page_has(html, n)], [1, 2, 3, 4, 5])
+            self.assertEqual(html.count('href="https://example.com/a/3"'), 1)
+            self.assertIn("Neu Titel 3.", html)
+            self.assertIn("Früher 2.", html)
+            self.assertIn("Sonstiges", html)  # unbekannte Kategorie -> Auffangkategorie
+            self.assertEqual(json.loads((tmp / "out" / "version.json").read_text(encoding="utf-8"))["items"], 5)
+            days = ArchiveStore.load(tmp / "archive.json").days
+            self.assertEqual(sorted(e["title"] for e in days["2026-12-21"]), [f"Titel {n}" for n in range(1, 6)])
+            self.assertEqual([e["title"] for e in days["2026-12-20"]], ["Titel 90"])
+            self.assertEqual({e["title"]: e.get("published") for e in days["2026-12-21"]}["Titel 4"],
+                             make_article(4).published.strftime("%Y-%m-%dT%H:%M:%SZ"))
+
+    def test_one_briefing_and_deepdive_per_local_day_across_runs(self):
+        make_episode = self.episode_mock()
+        pending_failure = [LLMError("TTS-Zeitbudget überschritten")]
+
+        def deepdive(plan, cfg, version, **kw):
+            if pending_failure:
+                raise pending_failure.pop()
+            return AudioEpisode(f"deepdive-{version}-{plan.thread_id}.mp3", "Tief", 900, self.TURNS, b"ID3d",
+                                "deepdive", plan.thread_id), ["m"]
+
+        make_deepdive = MagicMock(side_effect=deepdive)
+        # Eigene Quelle je Meldung, damit max_items_per_source (5) nicht greift.
+        batches = [[make_article(n, f"Q{n}") for n in range(1, 5)], [make_article(5, "Q5")],
+                   [make_article(n, f"Q{n}") for n in (6, 7, 8)]]
+        times = [datetime(2026, 12, 21, hour, tzinfo=timezone.utc) for hour in (5, 10, 15)]
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+
+            def run(number: int) -> EpisodeIndex:
+                articles = batches[number]
+                verdicts = {a.key: Assessment(8, "Modelle", "Kurz.", new_thread_title="Thema X") for a in articles}
+                self.run_at(tmp, full_config(), times[number], articles, verdicts, make_episode, make_deepdive)
+                return EpisodeIndex.load(tmp / "episodes.json")
+
+            index = run(0)  # Deep Dive scheitert
+            self.assertEqual(([e.kind for e in index.episodes], make_deepdive.call_count), (["briefing"], 1))
+
+            index = run(1)  # 1 neue Meldung: Folge bleibt, fehlender Deep Dive wird nachgeholt
+            self.assertEqual((make_episode.call_count, make_deepdive.call_count), (1, 2))
+            self.assertEqual(sorted(e.id for e in index.episodes),
+                             ["briefing-20261221T050000Z", "deepdive-20261221T100000Z-thema-x"])
+            html = (tmp / "out" / "index.html").read_text(encoding="utf-8")
+            self.assertIn('src="briefing-20261221T050000Z.mp3"', html)
+            self.assertIn("Hallo zusammen", html)  # Transkript der vorhandenen Folge
+            self.assertTrue(all(page_has(html, n) for n in range(1, 6)))
+
+            index = run(2)  # 3 neue Meldungen: neu vertont, ersetzt die Folge des Tages; kein zweiter Deep Dive
+            self.assertEqual((make_episode.call_count, make_deepdive.call_count), (2, 2))
+            self.assertEqual(len(make_episode.call_args.args[0]), 8)
+            self.assertEqual(make_episode.call_args.kwargs["deep_dives"], [DeepDiveRef("thema-x", "Thema X")])
+            self.assertEqual(sorted(e.id for e in index.episodes),
+                             ["briefing-20261221T150000Z", "deepdive-20261221T100000Z-thema-x"])
+            files = {p.name for p in (tmp / "out").iterdir()}
+            self.assertNotIn("briefing-20261221T050000Z.mp3", files)
+            self.assertIn("deepdive-20261221T100000Z-thema-x.mp3", files)
+            html = (tmp / "out" / "index.html").read_text(encoding="utf-8")
+            self.assertIn('src="deepdive-20261221T100000Z-thema-x.mp3"', html)
+
+    def test_without_archive_each_run_shows_only_new_items_and_gets_own_briefing(self):
+        cfg = make_config().model_copy(update={"audio": Audio(), "episodes": Episodes()})
+        make_episode = self.episode_mock()
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            for hour, numbers in ((5, (1, 2)), (10, (3,))):
+                articles = [make_article(n) for n in numbers]
+                verdicts = {a.key: Assessment(8, "Modelle", "Kurz.") for a in articles}
+                self.run_at(tmp, cfg, datetime(2026, 12, 21, hour, tzinfo=timezone.utc), articles, verdicts, make_episode)
+            html = (tmp / "out" / "index.html").read_text(encoding="utf-8")
+            self.assertEqual([n for n in (1, 2, 3) if page_has(html, n)], [3])
+            self.assertEqual(len(EpisodeIndex.load(tmp / "episodes.json").episodes), 2)
+
+    def test_podcasts_of_the_day_are_kept_for_reruns_only_today(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            store = ArchiveStore(Path(tmp) / "archive.json")
+            pod = PodcastItem("Folge", "https://example.com/ep1?utm_source=x", "Show", NOW, 30, 8, "Satz. " * 100, ("Punkt",))
+            store.record_podcasts([pod, replace(pod, url="https://www.example.com/ep1")], NOW.date(), Archive())
+            store.save()
+            loaded = ArchiveStore.load(store.path)
+            (again,) = loaded.day_podcasts(NOW.date(), "Europe/Berlin")
+            self.assertEqual((again.title, again.published, again.duration_minutes, again.key_points),
+                             ("Folge", NOW, 30, ("Punkt",)))
+            self.assertLessEqual(len(again.summary), 402)
+            self.assertEqual(loaded.day_podcasts(NOW.date(), "Europe/Berlin", ["https://example.com/ep1"]), [])
+            loaded.prune(NOW.date() + timedelta(days=1), 90)
+            self.assertEqual(loaded.podcasts, {})
 
 
 def load_config_text(text: str) -> Config:
