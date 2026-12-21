@@ -135,6 +135,63 @@
    "pr": null
   },
   {
+   "domain": "europa.eu",
+   "url": "https://ai-act-service-desk.ec.europa.eu/",
+   "discovered_at": "2026-12-21",
+   "status": "candidate",
+   "status_since": "2026-12-21",
+   "feed_url": null,
+   "name": null,
+   "language": null,
+   "mentions": 2,
+   "sources": {
+    "feeds": 2
+   },
+   "example": "https://ai-act-service-desk.ec.europa.eu/en/ai-act/annex-3",
+   "checks": 1,
+   "checked_at": "2026-12-21",
+   "note": "",
+   "pr": null
+  },
+  {
+   "domain": "ietf.org",
+   "url": "https://datatracker.ietf.org/",
+   "discovered_at": "2026-12-21",
+   "status": "candidate",
+   "status_since": "2026-12-21",
+   "feed_url": null,
+   "name": null,
+   "language": null,
+   "mentions": 2,
+   "sources": {
+    "feeds": 2
+   },
+   "example": "https://datatracker.ietf.org/wg/webbotauth/about/",
+   "checks": 1,
+   "checked_at": "2026-12-21",
+   "note": "",
+   "pr": null
+  },
+  {
+   "domain": "macmillan.com",
+   "url": "https://us.macmillan.com/",
+   "discovered_at": "2026-12-21",
+   "status": "candidate",
+   "status_since": "2026-12-21",
+   "feed_url": null,
+   "name": null,
+   "language": null,
+   "mentions": 2,
+   "sources": {
+    "feeds": 2
+   },
+   "example": "https://us.macmillan.com/books/9781250498434/howtogetwhatyouwant/",
+   "checks": 1,
+   "checked_at": "2026-12-21",
+   "note": "",
+   "pr": null
+  },
+  {
    "domain": "meta.com",
    "url": "https://ai.meta.com/",
    "discovered_at": "2026-12-16",
@@ -173,6 +230,25 @@
    "pr": null
   },
   {
+   "domain": "nbcnews.com",
+   "url": "https://www.nbcnews.com/",
+   "discovered_at": "2026-12-21",
+   "status": "candidate",
+   "status_since": "2026-12-21",
+   "feed_url": "https://www.nbcnews.com/feed",
+   "name": "NBC News Top Stories",
+   "language": "en",
+   "mentions": 2,
+   "sources": {
+    "feeds": 2
+   },
+   "example": "https://www.nbcnews.com/politics/national-security/agriculture-department-breached-hackers-sources-say-rcna610497",
+   "checks": 1,
+   "checked_at": "2026-12-21",
+   "note": "Feed geprüft: 25 Einträge",
+   "pr": null
+  },
+  {
    "domain": "neurips.cc",
    "url": "https://neurips.cc/",
    "discovered_at": "2026-12-16",
@@ -188,6 +264,44 @@
    "example": "https://neurips.cc/",
    "checks": 1,
    "checked_at": "2026-12-16",
+   "note": "",
+   "pr": null
+  },
+  {
+   "domain": "nih.gov",
+   "url": "https://pmc.ncbi.nlm.nih.gov/",
+   "discovered_at": "2026-12-21",
+   "status": "candidate",
+   "status_since": "2026-12-21",
+   "feed_url": null,
+   "name": null,
+   "language": null,
+   "mentions": 2,
+   "sources": {
+    "feeds": 2
+   },
+   "example": "https://pmc.ncbi.nlm.nih.gov/articles/PMC8514562/",
+   "checks": 1,
+   "checked_at": "2026-12-21",
+   "note": "",
+   "pr": null
+  },
+  {
+   "domain": "nist.gov",
+   "url": "https://www.nist.gov/",
+   "discovered_at": "2026-12-21",
+   "status": "candidate",
+   "status_since": "2026-12-21",
+   "feed_url": null,
+   "name": null,
+   "language": null,
+   "mentions": 2,
+   "sources": {
+    "feeds": 2
+   },
+   "example": "https://www.nist.gov/itl/ai-risk-management-framework",
+   "checks": 1,
+   "checked_at": "2026-12-21",
    "note": "",
    "pr": null
   },
@@ -286,6 +400,44 @@
    "checks": 1,
    "checked_at": "2026-12-21",
    "note": "Feed geprüft: 25 Einträge",
+   "pr": null
+  },
+  {
+   "domain": "epoch.ai",
+   "url": "https://epoch.ai/",
+   "discovered_at": "2026-12-21",
+   "status": "shadow",
+   "status_since": "2026-12-21",
+   "feed_url": "https://epoch.ai/atom.xml",
+   "name": "Epoch AI — Latest",
+   "language": "en",
+   "mentions": 2,
+   "sources": {
+    "feeds": 2
+   },
+   "example": "https://epoch.ai/eci?view=graph&tab=release-date",
+   "checks": 1,
+   "checked_at": "2026-12-21",
+   "note": "Feed geprüft: 50 Einträge",
+   "pr": null
+  },
+  {
+   "domain": "nature.com",
+   "url": "https://www.nature.com/",
+   "discovered_at": "2026-12-21",
+   "status": "shadow",
+   "status_since": "2026-12-21",
+   "feed_url": "https://www.nature.com/nenergy.rss",
+   "name": "Nature Energy",
+   "language": "en",
+   "mentions": 2,
+   "sources": {
+    "feeds": 2
+   },
+   "example": "https://www.nature.com/articles/s41560-025-01927-1",
+   "checks": 1,
+   "checked_at": "2026-12-21",
+   "note": "Feed geprüft: 8 Einträge",
    "pr": null
   },
   {
