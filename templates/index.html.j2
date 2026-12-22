@@ -121,6 +121,9 @@
 {% if item.summary %}
       <p class="summary">{{ item.summary }}</p>
 {% endif %}
+{% if item.tags %}
+      <p class="tags">{% for tag in item.tags %}<span class="tag">{{ tag }}</span>{% endfor %}</p>
+{% endif %}
 {% if item.others %}
       <div class="cluster lift">
         <p class="cluster-head">{{ item.cluster_head }}</p>
@@ -131,6 +134,9 @@
             <span class="byline">{{ other.source }} · <time datetime="{{ other.iso }}">{{ other.when }}</time>{% if other.top %} · <span class="badge">★ {{ ui.top }}</span>{% endif %}{% if other.primary %} · <span class="primary">{{ ui.primary }}</span>{% endif %}</span>
 {% if other.summary %}
             <span class="cluster-summary">{{ other.summary }}</span>
+{% endif %}
+{% if other.tags %}
+            <span class="tags">{% for tag in other.tags %}<span class="tag">{{ tag }}</span>{% endfor %}</span>
 {% endif %}
 {% if feedback %}{{ vote(other) }}{% endif %}
           </li>
@@ -152,6 +158,13 @@
     <article class="card">
       <h3><a href="{{ item.url }}" rel="noreferrer">{{ item.title }}</a></h3>
       <p class="byline">{{ item.show }} · <time datetime="{{ item.iso }}">{{ item.when }}</time>{% if item.duration %} · {{ item.duration }}{% endif %}</p>
+{% if item.thread %}
+{% if item.thread_href %}
+      <p class="thread"><a class="lift" href="{{ item.thread_href }}">{{ item.thread }}</a></p>
+{% else %}
+      <p class="thread">{{ item.thread }}</p>
+{% endif %}
+{% endif %}
 {% if item.summary %}
       <p class="summary">{{ item.summary }}</p>
 {% endif %}

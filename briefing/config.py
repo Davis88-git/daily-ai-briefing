@@ -386,6 +386,7 @@ class Config(_Strict):
     interests: list[str] = Field(min_length=1)
     exclusions: list[str] = Field(default_factory=list)
     categories: list[str] = Field(min_length=2)
+    tags: list[str] = Field(default_factory=list)
     feeds: list[Feed] = Field(min_length=1)
     podcasts: Podcasts = Field(default_factory=Podcasts)
     audio: Audio = Field(default_factory=lambda: Audio(enabled=False))
@@ -407,6 +408,18 @@ class Config(_Strict):
         cleaned = [c.strip() for c in value]
         if any(not c for c in cleaned) or len({c.casefold() for c in cleaned}) != len(cleaned):
             raise ValueError("Kategorien müssen eindeutig und nicht leer sein")
+        return cleaned
+
+    @field_validator("tags")
+    @classmethod
+    def _valid_tags(cls, value: list[str]) -> list[str]:
+        cleaned = [" ".join(t.split()) for t in value]
+        if len(cleaned) > 20:
+            raise ValueError("tags: höchstens 20 Tags erlaubt")
+        if any(not t or len(t) > 40 for t in cleaned):
+            raise ValueError("tags: jeder Tag muss 1–40 Zeichen lang sein")
+        if len({t.casefold() for t in cleaned}) != len(cleaned):
+            raise ValueError("tags müssen eindeutig sein")
         return cleaned
 
     @model_validator(mode="after")

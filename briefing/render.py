@@ -140,6 +140,7 @@ class BriefingItem:
     thread_id: str | None = None
     # Volltext-Auszug nur für die Podcast-Skripte (nie auf der Seite, nie im Archiv).
     context: str = ""
+    tags: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -159,6 +160,8 @@ class PodcastItem:
     score: int
     summary: str
     key_points: tuple[str, ...]
+    key: str = ""
+    thread_id: str | None = None
 
 
 @dataclass
@@ -177,7 +180,10 @@ def build_podcast_items(
 ) -> list[PodcastItem]:
     """Merge per ID: Titel, Link, Sendung, Datum und Dauer stammen ausschließlich aus dem Feed."""
     items = [
-        PodcastItem(e.title, e.url, e.show, e.published, e.duration_minutes, d.relevance_score, d.summary, d.key_points)
+        PodcastItem(
+            e.title, e.url, e.show, e.published, e.duration_minutes, d.relevance_score, d.summary, d.key_points,
+            key=e.key,
+        )
         for e in episodes
         if (d := digests.get(e.key)) is not None and d.relevance_score >= cfg.filter.min_score
     ]
@@ -208,7 +214,7 @@ def build_items(candidates: list[Article], assessments: dict[str, Assessment], c
             thread_id = verdict.thread_id or (slugify(verdict.new_thread_title) if verdict.new_thread_title else None)
         items.append(BriefingItem(
             article.title, article.url, article.source, article.published, verdict.category,
-            verdict.relevance_score, verdict.summary, article.key, thread_id,
+            verdict.relevance_score, verdict.summary, article.key, thread_id, tags=verdict.tags,
         ))
     return select_items(items, cfg)
 
@@ -303,6 +309,7 @@ def _item_view(
         "thread": thread,
         "thread_href": topic_href if thread and topic_href else "",
         "primary": bool(primary_domains) and is_primary(item.url, primary_domains),
+        "tags": list(item.tags),
         "others": [],
         "cluster_head": "",
     }
@@ -330,8 +337,15 @@ def cluster_head(members: Sequence[BriefingItem], lang: str) -> str:
     return UI[lang]["cluster_same"].format(n=len(members))
 
 
-def _podcast_view(item: PodcastItem, tz: ZoneInfo, lang: str) -> dict:
+def _podcast_view(
+    item: PodcastItem, tz: ZoneInfo, lang: str, badge: ThreadBadge | None = None, *, topic_href: str = ""
+) -> dict:
     duration = UI[lang]["minutes"].format(n=item.duration_minutes) if item.duration_minutes else ""
+    thread = ""
+    if badge:
+        since = (f"{badge.first_seen:%d.%m.%Y}" if lang == "de"
+                 else f"{UI['en']['months'][badge.first_seen.month - 1][:3]} {badge.first_seen.day}, {badge.first_seen.year}")
+        thread = UI[lang]["thread"].format(title=badge.title, since=since, count=_plural(UI[lang]["count"], badge.count))
     return {
         "title": item.title,
         "url": item.url,
@@ -341,6 +355,8 @@ def _podcast_view(item: PodcastItem, tz: ZoneInfo, lang: str) -> dict:
         "duration": duration,
         "iso": item.published.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "when": _short(item.published.astimezone(tz), lang),
+        "thread": thread,
+        "thread_href": topic_href if thread and topic_href else "",
     }
 
 
@@ -520,7 +536,13 @@ def render_site(
         groups=groups,
         highlights=[_highlight_view(i) for i in pick_highlights(leads)],
         top_count=sum(1 for g in groups for e in g["entries"] if e["top"]),
-        podcasts=[_podcast_view(p, tz, lang) for p in podcasts],
+        podcasts=[
+            _podcast_view(
+                p, tz, lang, threads.get(p.thread_id or ""),
+                topic_href=f"thema/{p.thread_id}.html" if (p.thread_id or "") in topic_ids else "",
+            )
+            for p in podcasts
+        ],
         players=[_audio_view(a, lang, cfg.audio.language) for a in episodes],
         feed_url=feed_url,
         notes=info.notes,

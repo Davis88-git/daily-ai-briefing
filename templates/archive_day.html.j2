@@ -19,8 +19,35 @@
 {% if item.summary %}
       <p class="summary">{{ item.summary }}</p>
 {% endif %}
+{% if item.tags %}
+      <p class="tags">{% for tag in item.tags %}<span class="tag">{{ tag }}</span>{% endfor %}</p>
+{% endif %}
     </article>
 {% endfor %}
   </section>
 {% endfor %}
+{% if podcasts %}
+  <section class="category" id="podcasts">
+    <h2>🎧 {{ ui.podcasts }}</h2>
+{% for item in podcasts %}
+    <article class="card">
+      <h3><a href="{{ item.url }}" rel="noreferrer">{{ item.title }}</a></h3>
+      <p class="byline">{{ item.show }}{% if item.duration %} · {{ item.duration }}{% endif %}</p>
+{% if item.thread %}
+      <p class="thread">{% if item.thread_href %}<a href="{{ item.thread_href }}">{{ item.thread }}</a>{% else %}{{ item.thread }}{% endif %}</p>
+{% endif %}
+{% if item.summary %}
+      <p class="summary">{{ item.summary }}</p>
+{% endif %}
+{% if item.points %}
+      <ul class="points">
+{% for point in item.points %}
+        <li>{{ point }}</li>
+{% endfor %}
+      </ul>
+{% endif %}
+    </article>
+{% endfor %}
+  </section>
+{% endif %}
 {% endblock %}

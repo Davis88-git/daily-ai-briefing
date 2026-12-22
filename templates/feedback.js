@@ -57,9 +57,12 @@
 
   function lines() {
     return Object.keys(data)
-      .map(function (k) { return data[k]; })
-      .sort(function (a, b) { return (a.d || "") < (b.d || "") ? 1 : -1; })
-      .map(function (e) { return (e.v > 0 ? "+1" : "-1") + " | " + e.s + " | " + e.c + " | " + e.t; });
+      .map(function (k) { return { k: clean(k, 40), e: data[k] }; })
+      .sort(function (a, b) { return (a.e.d || "") < (b.e.d || "") ? 1 : -1; })
+      .map(function (row) {
+        var e = row.e;
+        return (e.v > 0 ? "+1" : "-1") + " | " + row.k + " | " + clean(e.s, 80) + " | " + clean(e.c, 80) + " | " + clean(e.t, 140);
+      });
   }
 
   var exportButton = document.getElementById("feedback-export");
@@ -77,7 +80,7 @@
   var issueUrl = bar.getAttribute("data-issue-url");
   if (issueButton && /^https:\/\/github\.com\/[^\/]+\/[^\/]+\/issues\/new$/.test(issueUrl)) {
     issueButton.addEventListener("click", function () {
-      var body = "\u003c!-- briefing-feedback v1 --\u003e\n" + lines().slice(0, MAX_ISSUE_LINES).join("\n") + "\n";
+      var body = "\u003c!-- briefing-feedback v2 --\u003e\n" + lines().slice(0, MAX_ISSUE_LINES).join("\n") + "\n";
       var title = "Feedback " + bar.getAttribute("data-site") + " " + new Date().toISOString().slice(0, 10);
       window.open(issueUrl + "?labels=feedback&title=" + encodeURIComponent(title) +
         "&body=" + encodeURIComponent(body), "_blank", "noopener");

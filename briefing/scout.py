@@ -205,11 +205,13 @@ def _date(value: object) -> str:
 
 @dataclass
 class ScoutStore:
-    """data/scout.json – Kandidaten und Status; wird nur vom Scout-Workflow geschrieben."""
+    """data/scout.json – Kandidaten, Status und aggregiertes Owner-Feedback; wird nur vom Scout-Workflow geschrieben."""
 
     path: Path
     candidates: dict[str, Candidate] = field(default_factory=dict)
     stale_suggested: dict[str, str] = field(default_factory=dict)
+    feedback: dict[str, dict[str, int]] = field(default_factory=dict)
+    feedback_issues: list[int] = field(default_factory=list)
 
     @classmethod
     def load(cls, path: Path) -> ScoutStore:
@@ -230,9 +232,15 @@ class ScoutStore:
                     raise ValueError(f"ungültige feed_url {candidate.feed_url!r}")
                 candidates[candidate.domain] = candidate
             stale = {str(k): _date(v) for k, v in (data.get("stale_suggested") or {}).items()}
+            feedback = {
+                str(k): {"up": int(v.get("up", 0)), "down": int(v.get("down", 0))}
+                for k, v in (data.get("feedback") or {}).items()
+                if isinstance(v, dict)
+            }
+            feedback_issues = [int(n) for n in (data.get("feedback_issues") or [])][-500:]
         except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
             raise ValueError(f"{path} unlesbar: {exc}") from exc
-        return cls(path, candidates, stale)
+        return cls(path, candidates, stale, feedback, feedback_issues)
 
     def by_status(self, *statuses: str) -> list[Candidate]:
         return [c for c in self.candidates.values() if c.status in statuses]
@@ -263,8 +271,17 @@ class ScoutStore:
     def save(self) -> None:
         order = {s: i for i, s in enumerate(STATUSES)}
         rows = sorted(self.candidates.values(), key=lambda c: (order[c.status], c.domain))
-        payload = {"version": VERSION, "candidates": [asdict(c) for c in rows],
-                   "stale_suggested": dict(sorted(self.stale_suggested.items()))}
+        payload: dict[str, Any] = {
+            "version": VERSION, "candidates": [asdict(c) for c in rows],
+            "stale_suggested": dict(sorted(self.stale_suggested.items())),
+        }
+        if self.feedback:
+            payload["feedback"] = {
+                k: {"up": int(v.get("up", 0)), "down": int(v.get("down", 0))}
+                for k, v in sorted(self.feedback.items())
+            }
+        if self.feedback_issues:
+            payload["feedback_issues"] = [int(n) for n in self.feedback_issues[-500:]]
         _write_json(self.path, payload)
 
 
@@ -776,6 +793,14 @@ class GitHub:
         return self.run(["issue", "create", "--repo", self.repo, "--title", title, "--body-file", "-"],
                         stdin=body).strip()
 
+    def list_feedback_issues(self) -> list[dict]:
+        out = self.run(["api", f"repos/{self.repo}/issues?labels=feedback&state=open&per_page=50"])
+        rows = json.loads(out or "[]")
+        return [r for r in rows if isinstance(r, dict)] if isinstance(rows, list) else []
+
+    def close_feedback_issue(self, number: int, comment: str) -> None:
+        self.run(["issue", "close", str(number), "--repo", self.repo, "--comment", comment])
+
 
 def branch_for(domain: str) -> str:
     return BRANCH_PREFIX + re.sub(r"[^a-z0-9.-]+", "-", domain.lower()).strip("-.")
@@ -827,6 +852,7 @@ class Report:
     accepted: list[str] = field(default_factory=list)
     rejected: list[str] = field(default_factory=list)
     stale: list[str] = field(default_factory=list)
+    feedback_processed: list[str] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
 
 
@@ -942,6 +968,134 @@ def validate_candidates(store: ScoutStore, cfg: Config, today: date, now: dateti
         report.shadowed.append(candidate.domain)
 
 
+FEEDBACK_HEADERS = ("<!-- briefing-feedback v1 -->", "<!-- briefing-feedback v2 -->")
+FEEDBACK_MIN_VOTES = 8
+FEEDBACK_DOWN_RATIO = 0.7
+
+
+def parse_feedback_body(
+    body: str, valid_sources: Mapping[str, str], valid_categories: set[str]
+) -> list[tuple[str, int]]:
+    """Parst ausschließlich v1/v2-Feedback-Bodies; behält nur (Feed-URL, +1|-1) für bekannte Quellen."""
+    lines = (body or "").splitlines()
+    if not lines:
+        return []
+    header = lines[0].strip()
+    if header not in FEEDBACK_HEADERS:
+        return []
+    is_v2 = header == "<!-- briefing-feedback v2 -->"
+    sources_map = {str(k).strip().casefold(): str(v) for k, v in valid_sources.items() if str(k).strip()}
+    cats_map = {str(c).strip().casefold() for c in valid_categories if str(c).strip()}
+    result: list[tuple[str, int]] = []
+    seen_keys: set[object] = set()
+    for raw in lines[1:]:
+        line = raw.strip()
+        if not line:
+            continue
+        parts = [p.strip() for p in line.split("|")]
+        if is_v2:
+            if len(parts) < 5:
+                continue
+            vote_str, key, source, category = parts[0], parts[1], parts[2], parts[3]
+            if not key:
+                continue
+            dedup_key: object = key.casefold()
+        else:
+            if len(parts) < 4:
+                continue
+            vote_str, source, category, title = parts[0], parts[1], parts[2], parts[3]
+            dedup_key = (source.casefold(), category.casefold(), title.casefold())
+        if vote_str == "+1":
+            vote = 1
+        elif vote_str == "-1":
+            vote = -1
+        else:
+            continue
+        feed_url = sources_map.get(source.casefold())
+        if not feed_url:
+            continue
+        if cats_map and category.casefold() not in cats_map:
+            continue
+        if dedup_key in seen_keys:
+            continue
+        seen_keys.add(dedup_key)
+        result.append((feed_url, vote))
+    return result
+
+
+def sync_feedback(store: ScoutStore, cfg: Config, github: GitHub | None, report: Report) -> None:
+    """Aggregiert offene Feedback-Issues ausschließlich vom Repo-Owner (hard security gate)."""
+    if github is None or "/" not in github.repo:
+        return
+    owner = github.repo.split("/", 1)[0].strip()
+    if not owner:
+        return
+    valid_sources: dict[str, str] = {}
+    for feed in cfg.feeds:
+        if feed.name:
+            valid_sources[feed.name.casefold()] = feed.url
+        host = (urlsplit(feed.url).hostname or "").casefold()
+        if host:
+            valid_sources.setdefault(host, feed.url)
+    valid_categories = set(cfg.categories)
+    try:
+        issues = github.list_feedback_issues()
+    except GitHubError as exc:
+        report.warnings.append(f"Feedback-Issues abrufen: {exc}")
+        return
+    for issue in issues:
+        if not isinstance(issue, dict) or "pull_request" in issue:
+            continue
+        login = str((issue.get("user") or {}).get("login") or "")
+        if login.casefold() != owner.casefold():
+            continue
+        if issue.get("author_association") != "OWNER":
+            continue
+        try:
+            number = int(issue["number"])
+        except (KeyError, TypeError, ValueError):
+            continue
+        if number in store.feedback_issues:
+            continue
+        votes = parse_feedback_body(str(issue.get("body") or ""), valid_sources, valid_categories)
+        if not votes:
+            continue
+        up = down = 0
+        for feed_url, vote in votes:
+            bucket = store.feedback.setdefault(feed_url, {"up": 0, "down": 0})
+            if vote > 0:
+                bucket["up"] += 1
+                up += 1
+            else:
+                bucket["down"] += 1
+                down += 1
+        store.feedback_issues.append(number)
+        store.feedback_issues = store.feedback_issues[-500:]
+        comment = f"Feedback übernommen ({len(votes)} Stimmen: +{up} / -{down})."
+        try:
+            github.close_feedback_issue(number, comment)
+        except GitHubError as exc:
+            report.warnings.append(f"Feedback-Issue #{number} schließen: {exc}")
+        report.feedback_processed.append(f"#{number} (+{up}/-{down})")
+
+
+def low_rated_feeds(store: ScoutStore, cfg: Config, today: date) -> list[tuple[Feed, int, int]]:
+    """Aktive Feeds mit >= 8 Bewertungen und >= 70 % 👎 (nicht erst kürzlich vorgeschlagen)."""
+    result: list[tuple[Feed, int, int]] = []
+    for feed in cfg.enabled_feeds:
+        counts = store.feedback.get(feed.url) or (store.feedback.get(feed.name) if feed.name else None)
+        if not counts:
+            continue
+        up, down = int(counts.get("up", 0)), int(counts.get("down", 0))
+        total = up + down
+        if total < FEEDBACK_MIN_VOTES or down / total < FEEDBACK_DOWN_RATIO:
+            continue
+        if _days_since(store.stale_suggested.get(feed.url), today) < STALE_REPEAT_DAYS:
+            continue
+        result.append((feed, up, down))
+    return result
+
+
 def stale_feeds(stats: ScoutStats, store: ScoutStore, cfg: Config, today: date) -> list[Feed]:
     """Aktive Feeds, die seit stale_feed_days beobachtet werden und so lange keinen Treffer hatten."""
     limit = cfg.scout.stale_feed_days
@@ -960,32 +1114,59 @@ def stale_feeds(stats: ScoutStats, store: ScoutStore, cfg: Config, today: date) 
 
 def suggest_cleanup(stats: ScoutStats, store: ScoutStore, cfg: Config, today: date, github: GitHub | None,
                     report: Report) -> None:
-    feeds = stale_feeds(stats, store, cfg, today)
-    if not feeds:
+    stale = stale_feeds(stats, store, cfg, today)
+    low_rated = low_rated_feeds(store, cfg, today)
+    if not stale and not low_rated:
         return
-    report.stale = [f.name or f.url for f in feeds]
+    report.stale = [f.name or f.url for f in stale] + [
+        f"{f.name or f.url} (Feedback {d}/{u + d} 👎)" for f, u, d in low_rated
+    ]
     if github is None:
         return
     try:
         bodies = github.open_issue_bodies()
-        feeds = [f for f in feeds if not any(f.url in body for body in bodies)]
-        if not feeds:
+        stale = [f for f in stale if not any(f.url in body for body in bodies)]
+        low_rated = [(f, u, d) for f, u, d in low_rated if not any(f.url in body for body in bodies)]
+        if not stale and not low_rated:
             return
         limit = cfg.scout.stale_feed_days
-        rows = [f"| {clean_name(f.name) or '–'} | `{f.url}` | {stats.feeds[f.url]['first_seen']} | "
-                f"{stats.feeds[f.url].get('last_hit') or 'nie'} |" for f in feeds]
-        body = "\n".join([
-            f"Diese Feeds hatten seit mindestens {limit} Tagen keinen Artikel mit Score ≥ {cfg.filter.min_score}:",
-            "", "| Feed | URL | beobachtet seit | letzter Treffer |", "|---|---|---|---|", *rows, "",
+        sections: list[str] = []
+        if stale:
+            rows = [f"| {clean_name(f.name) or '–'} | `{f.url}` | {stats.feeds[f.url]['first_seen']} | "
+                    f"{stats.feeds[f.url].get('last_hit') or 'nie'} |" for f in stale]
+            sections += [
+                f"Diese Feeds hatten seit mindestens {limit} Tagen keinen Artikel mit Score ≥ {cfg.filter.min_score}:",
+                "", "| Feed | URL | beobachtet seit | letzter Treffer |", "|---|---|---|---|", *rows, "",
+            ]
+        if low_rated:
+            fb_rows = [
+                f"| {clean_name(f.name) or '–'} | `{f.url}` | {u} | {d} | {round(100 * d / (u + d))} % |"
+                for f, u, d in low_rated
+            ]
+            sections += [
+                f"Diese Feeds erhielten überwiegend negatives Feedback (≥ {FEEDBACK_MIN_VOTES} Stimmen, "
+                f"≥ {round(100 * FEEDBACK_DOWN_RATIO)} % 👎):",
+                "", "| Feed | URL | 👍 | 👎 | Ablehnung |", "|---|---|---|---|---|", *fb_rows, "",
+            ]
+        sections.append(
             "Nur ein Vorschlag – nichts wird automatisch geändert. Zum Deaktivieren in `config.yaml` beim Feed "
             "`enabled: false` setzen; zum Behalten dieses Issue einfach schließen (Erinnerung frühestens nach "
-            f"{STALE_REPEAT_DAYS} Tagen erneut).",
-        ])
-        github.create_issue(f"{ISSUE_PREFIX} {len(feeds)} Feed(s) ohne Treffer seit {limit} Tagen – deaktivieren?", body)
+            f"{STALE_REPEAT_DAYS} Tagen erneut)."
+        )
+        if stale and low_rated:
+            total = len({f.url for f in stale} | {f.url for f, _, _ in low_rated})
+            title = f"{ISSUE_PREFIX} {total} Feed(s) prüfen (ohne Treffer / negatives Feedback) – deaktivieren?"
+        elif stale:
+            title = f"{ISSUE_PREFIX} {len(stale)} Feed(s) ohne Treffer seit {limit} Tagen – deaktivieren?"
+        else:
+            title = f"{ISSUE_PREFIX} {len(low_rated)} Feed(s) mit überwiegend negativem Feedback – deaktivieren?"
+        github.create_issue(title, "\n".join(sections))
     except GitHubError as exc:
         report.warnings.append(f"Aufräum-Issue: {exc}")
         return
-    for feed in feeds:
+    for feed in stale:
+        store.stale_suggested[feed.url] = today.isoformat()
+    for feed, _, _ in low_rated:
         store.stale_suggested[feed.url] = today.isoformat()
 
 
@@ -1001,6 +1182,8 @@ def run_scout(
         report.warnings += warnings
         add_candidates(store, mentions, cfg, today, report)
     validate_candidates(store, cfg, today, now, fetch, report)
+    if cfg.feedback.enabled:
+        sync_feedback(store, cfg, github, report)
     suggest_cleanup(stats, store, cfg, today, github, report)
     return report
 
@@ -1012,7 +1195,8 @@ def _summary(report: Report, store: ScoutStore) -> list[str]:
     for title, values in (("Neu entdeckt", report.discovered), ("Feed-Prüfung", report.checked),
                           ("Neu im Schattenmodus", report.shadowed), ("Vorgeschlagen", report.proposed),
                           ("Vorschlag fällig (ohne GitHub)", report.due), ("Übernommen", report.accepted),
-                          ("Abgelehnt", report.rejected), ("Ohne Treffer (Aufräumvorschlag)", report.stale),
+                          ("Abgelehnt", report.rejected), ("Feedback übernommen", report.feedback_processed),
+                          ("Ohne Treffer / negatives Feedback (Aufräumvorschlag)", report.stale),
                           ("Warnungen", report.warnings)):
         if values:
             lines += ["", f"**{title}:**", *[f"- {v}" for v in values]]

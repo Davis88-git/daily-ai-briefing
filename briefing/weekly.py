@@ -29,6 +29,7 @@ from .config import Config
 from .config import Weekly as WeeklyConfig
 from .feeds import truncate
 from .llm import LANGUAGE_NAMES, InvalidResponse, _generate, _generation_config
+from .podcasts import episode_key
 
 log = logging.getLogger(__name__)
 
@@ -133,11 +134,18 @@ def _link(title: str, url: str, source: str, day: str) -> dict:
 
 
 def build_material(archive: ArchiveStore, end: date, cfg: Config) -> WeeklyMaterial:
-    """Stränge mit Meldungen in den 7 Tagen bis end (inkl. Vorgeschichte) und weitere Top-Meldungen der Woche."""
+    """Stränge mit Meldungen in den 7 Tagen bis end (inkl. Vorgeschichte) und weitere Top-Meldungen/Podcasts der Woche."""
     wcfg = cfg.weekly
     start = end - timedelta(days=6)
     first, last = start.isoformat(), end.isoformat()
-    rows = {(day, str(e.get("key"))): e for day, entries in archive.days.items() for e in entries}
+    rows: dict[tuple[str, str], dict] = {
+        (day, str(e.get("key"))): e for day, entries in archive.days.items() for e in entries
+    }
+    for day, entries in archive.podcasts.items():
+        for e in entries:
+            key = str(e.get("key") or "") or (episode_key(str(e.get("url"))) if e.get("url") else "")
+            if key:
+                rows.setdefault((day, key), e)
 
     def score(day: str, key: str) -> int | None:
         row = rows.get((day, key))
@@ -161,14 +169,21 @@ def build_material(archive: ArchiveStore, end: date, cfg: Config) -> WeeklyMater
     chosen = {t.id for t in threads}
 
     candidates = [
-        (day, e) for day, entries in archive.days.items() if first <= day <= last
+        (day, e, str(e.get("source") or ""), str(e.get("category") or ""))
+        for day, entries in archive.days.items() if first <= day <= last
         for e in entries if e.get("thread_id") not in chosen
     ]
+    for day, entries in archive.podcasts.items():
+        if first <= day <= last:
+            for e in entries:
+                if e.get("thread_id") not in chosen:
+                    show = str(e.get("show") or "")
+                    candidates.append((day, e, f"🎧 {show}" if show else "🎧 Podcast", "Podcast"))
     candidates.sort(key=lambda pair: (-_int(pair[1].get("score")), -date.fromisoformat(pair[0]).toordinal()))
     items = tuple(
-        WeekItem(f"i{n}", day, str(e.get("title") or ""), safe_url(e.get("url")), str(e.get("source") or ""),
-                 str(e.get("category") or ""), _int(e.get("score")), str(e.get("summary") or ""))
-        for n, (day, e) in enumerate(candidates[: wcfg.max_items], start=1)
+        WeekItem(f"i{n}", day, str(e.get("title") or ""), safe_url(e.get("url")), source,
+                 category, _int(e.get("score")), str(e.get("summary") or ""))
+        for n, (day, e, source, category) in enumerate(candidates[: wcfg.max_items], start=1)
     )
     return WeeklyMaterial(week_id(end), start, end, tuple(threads), items)
 
