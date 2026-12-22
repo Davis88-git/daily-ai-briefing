@@ -199,11 +199,14 @@ podcasts:
     - name: "heise KI-Update"
       url: "https://kiupdate.podigee.io/feed/mp3"
     - name: "Latent Space"
-      url: "https://api.substack.com/feed/podcast/1084089.rss"
+      url: "https://podcast.latent.space/feed.xml"
+      fallback_url: "https://api.substack.com/feed/podcast/1084089.rss"
     - name: "Practical AI"
       url: "https://changelog.com/practicalai/feed"
     - name: "Dwarkesh Podcast"
-      url: "https://api.substack.com/feed/podcast/69345.rss"
+      url: "https://www.dwarkesh.com/feed"
+      inline_transcript: true
+      fallback_url: "https://api.substack.com/feed/podcast/69345.rss"
 # Hörfassung: Gemini schreibt aus den Meldungen und Podcast-Kernaussagen der Seite einen Dialog für zwei
 # Moderatoren, Gemini-TTS vertont ihn (Free Tier). Optional: scheitert es, erscheint die Seite ohne Player.
 # Länge: Ziel = 150 + words_per_article × Meldungen + 150 × Podcast-Folgen Wörter, ab min_articles Meldungen
@@ -215,6 +218,7 @@ audio:
   briefing:
     max_minutes: 12                # Obergrenze; 14 Meldungen ≈ 1410 Wörter ≈ 9,5 Min.
     words_per_article: 90          # Wortbudget je Meldung (Top-Themen mehr, Randnotizen weniger)
+    lead_articles: 10              # Top-Meldungen in voller Länge, Rest als Kurzrunde
     min_minutes: 5                 # Untergrenze des Ziels …
     min_articles: 8                # … sobald mindestens so viele Meldungen auf der Seite stehen
     max_tts_requests: 6            # Free-Tier-Schutz: TTS-Requests (inkl. Wiederholungen) je Briefing
@@ -344,6 +348,7 @@ metrics:
 # archive. enabled: false = jede Meldung als eigene Karte.
 cluster:
   enabled: true
+  max_per_cluster: 4
 # Qualität ohne Zusatz-Request: Volltext-Auszüge der Top-N Meldungen (SSRF-geschützter Abruf wie beim Scout) nur
 # als Kontext für die Skripte von Briefing und Deep Dive (der Deep Dive lädt zusätzlich eigene Auszüge, siehe
 # deepdive.fulltext_max_articles) – die Bewertung bleibt bei Titel + Anreißer, weil Volltext

@@ -18,7 +18,11 @@ from .feeds import FUTURE_TOLERANCE, _describe, _download, html_to_text, normali
 
 log = logging.getLogger(__name__)
 
-NS = {"podcast": "https://podcastindex.org/namespace/1.0", "itunes": "http://www.itunes.com/dtds/podcast-1.0.dtd"}
+NS = {
+    "podcast": "https://podcastindex.org/namespace/1.0",
+    "itunes": "http://www.itunes.com/dtds/podcast-1.0.dtd",
+    "content": "http://purl.org/rss/1.0/modules/content/",
+}
 TRANSCRIPT_TYPES = ("text/vtt", "application/x-subrip", "application/srt", "text/srt", "application/json", "text/plain", "text/html")
 _CUE_TAG = re.compile(r"<[^>]+>")
 _SPACE = re.compile(r"\s+")
@@ -34,6 +38,8 @@ class Episode:
     duration_minutes: int | None
     transcript_url: str
     transcript_type: str
+    inline_text: str = ""
+    user_agent: str | None = None
 
 
 @dataclass
@@ -83,15 +89,6 @@ def parse_show(feed: Feed, data: bytes, cfg: Config, now: datetime) -> tuple[str
         published = _published(item)
         if published is None or not cutoff <= published <= now + FUTURE_TOLERANCE:
             continue
-        transcripts: dict[str, str] = {}
-        for tag in item.findall("podcast:transcript", NS):
-            kind = (tag.get("type") or "").split(";")[0].strip().lower()
-            if tag.get("url") and kind not in transcripts:
-                transcripts[kind] = urljoin(feed.url, tag.get("url").strip())
-        kind = next((k for k in TRANSCRIPT_TYPES if k in transcripts), None)
-        if kind is None:
-            without_transcript += 1
-            continue
         enclosure = item.find("enclosure")
         link = (item.findtext("link") or "").strip() or (enclosure.get("url", "") if enclosure is not None else "")
         url = urljoin(feed.url, link)
@@ -99,7 +96,27 @@ def parse_show(feed: Feed, data: bytes, cfg: Config, now: datetime) -> tuple[str
         if not title or urlsplit(url).scheme not in ("http", "https"):
             continue
         duration = _duration_minutes(item.findtext("itunes:duration", namespaces=NS))
-        episodes.append(Episode(episode_key(url), title, url, name, published, duration, transcripts[kind], kind))
+        transcripts: dict[str, str] = {}
+        for tag in item.findall("podcast:transcript", NS):
+            kind = (tag.get("type") or "").split(";")[0].strip().lower()
+            if tag.get("url") and kind not in transcripts:
+                transcripts[kind] = urljoin(feed.url, tag.get("url").strip())
+        kind = next((k for k in TRANSCRIPT_TYPES if k in transcripts), None)
+        if kind is not None:
+            episodes.append(Episode(
+                episode_key(url), title, url, name, published, duration,
+                transcripts[kind], kind, user_agent=feed.user_agent,
+            ))
+            continue
+        if feed.inline_transcript and enclosure is not None:
+            text = html_to_text(item.findtext("content:encoded", namespaces=NS))
+            if len(text) >= 1500:
+                episodes.append(Episode(
+                    episode_key(url), title, url, name, published, duration,
+                    "", "text/html", inline_text=text, user_agent=feed.user_agent,
+                ))
+                continue
+        without_transcript += 1
     if without_transcript:
         log.info("%s: %d Folge(n) ohne Transkript übersprungen", name, without_transcript)
     episodes.sort(key=lambda e: e.published, reverse=True)
@@ -111,11 +128,22 @@ def fetch_shows(cfg: Config, now: datetime) -> list[ShowResult]:
 
     def work(feed: Feed) -> ShowResult:
         try:
-            name, episodes = parse_show(feed, _download(feed.url, cfg), cfg, now)
+            urls = [feed.url, *( [feed.fallback_url] if feed.fallback_url else [])]
+            last_error: Exception | None = None
+            for url in urls:
+                try:
+                    data = _download(url, cfg, user_agent=feed.user_agent)
+                    parsed_feed = feed if url == feed.url else feed.model_copy(update={"url": url})
+                    name, episodes = parse_show(parsed_feed, data, cfg, now)
+                    return ShowResult(feed, name, ok=True, episodes=episodes)
+                except Exception as exc:
+                    last_error = exc
+            if last_error is None:
+                raise ValueError("kein Podcast-Feed abgerufen")
+            raise last_error
         except Exception as exc:
             name = feed.name or urlsplit(feed.url).hostname or feed.url
             return ShowResult(feed, name, ok=False, error=_describe(exc))
-        return ShowResult(feed, name, ok=True, episodes=episodes)
 
     if not feeds:
         return []
@@ -169,8 +197,11 @@ def transcript_to_text(raw: str, kind: str) -> str:
 def load_transcripts(episodes: list[Episode], cfg: Config) -> list[tuple[Episode, str]]:
     def work(episode: Episode) -> tuple[Episode, str] | None:
         try:
-            raw = _download(episode.transcript_url, cfg).decode("utf-8", "replace")
-            text = transcript_to_text(raw, episode.transcript_type)
+            if episode.inline_text:
+                text = episode.inline_text
+            else:
+                raw = _download(episode.transcript_url, cfg, user_agent=episode.user_agent).decode("utf-8", "replace")
+                text = transcript_to_text(raw, episode.transcript_type)
         except Exception as exc:
             log.warning("Transkript nicht ladbar: %s – %s (%s)", episode.show, episode.title, _describe(exc))
             return None

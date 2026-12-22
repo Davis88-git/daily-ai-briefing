@@ -94,6 +94,17 @@ def target_words(cfg: Config, articles: int, podcasts: int) -> tuple[int, int]:
     return min(limit, target), limit
 
 
+def word_budgets(cfg: Config, articles: int, podcasts: int, target: int) -> tuple[int, int, int]:
+    if articles <= cfg.audio.briefing.lead_articles:
+        lead_count, brief_count, per_brief = articles, 0, 0
+    else:
+        lead_count = cfg.audio.briefing.lead_articles
+        brief_count, per_brief = articles - lead_count, 25
+    available = max(60, target - BASE_WORDS - WORDS_PER_PODCAST * podcasts - brief_count * per_brief)
+    per_lead = max(45, round(available / max(1, lead_count)))
+    return lead_count, per_lead, per_brief
+
+
 def length_line(episode: AudioEpisode, wpm: int) -> str:
     """„7:50 min (Ziel ~8 min, 1170/1200 Wörter, 1 Nachbesserung)“ für Log und Step Summary."""
     minutes = f"{episode.seconds // 60}:{episode.seconds % 60:02d} min"
@@ -119,12 +130,31 @@ def _script_schema(hosts: Sequence[str]) -> type[BaseModel]:
 
 def build_script_instruction(
     cfg: Config, target: int, limit: int, with_history: bool = False, with_deep_dives: bool = False,
-    with_fulltext: bool = False, minimum: int | None = None,
+    with_fulltext: bool = False, minimum: int | None = None, article_count: int | None = None, podcast_count: int = 0,
 ) -> str:
     first, second = cfg.audio.hosts
     language = LANGUAGE_NAMES[cfg.audio.language]
     minimum = min(target, minimum if minimum is not None else required_words(cfg, target))
-    per_article = cfg.audio.briefing.words_per_article
+    if article_count is None:
+        budget_line = (f"- Word budget: greeting, teaser and sign-off together about {BASE_WORDS} words; each article "
+                       f"about {cfg.audio.briefing.words_per_article} words (lead stories up to twice that, minor "
+                       f"items less); each podcast episode about {WORDS_PER_PODCAST} words.")
+    else:
+        lead_count, per_lead, per_brief = word_budgets(cfg, article_count, podcast_count, target)
+        brief_count = max(0, article_count - lead_count)
+        if brief_count:
+            budget_line = (
+                f"- Word budget: greeting, teaser and sign-off together about {BASE_WORDS} words; cover {lead_count} "
+                f"lead stories in depth (about {per_lead} words each), then summarize {brief_count} brief mentions "
+                f"in a brisk roundup (about {per_brief} words each); each podcast episode about {WORDS_PER_PODCAST} "
+                "words."
+            )
+        else:
+            budget_line = (
+                f"- Word budget: greeting, teaser and sign-off together about {BASE_WORDS} words; each article about "
+                f"{per_lead} words (major stories can be longer, minor updates shorter); each podcast episode about "
+                f"{WORDS_PER_PODCAST} words."
+            )
     history = ""
     if with_fulltext:
         history += FULLTEXT_RULE
@@ -142,7 +172,8 @@ Hosts: {first.name} ({first.style or 'host'}) and {second.name} ({second.style o
 
 Write a natural, lively conversation in {language}:
 - Length: about {target} words in total. MINIMUM {minimum} words, never more than {limit}. Count your words: a script below the minimum is too short.
-- Word budget: greeting, teaser and sign-off together about {BASE_WORDS} words; each article about {per_article} words (lead stories up to twice that, minor items less); each podcast episode about {WORDS_PER_PODCAST} words.
+- Keep the total naturally close to the target while staying at or below the limit.
+{budget_line}
 - Use the budget for depth, not filler: what happened, why it matters, how it connects to related items, and what it means in practice for the listeners.
 - Open with a one-sentence greeting and a teaser of the top stories; close with a short sign-off.
 - Order: the most important stories first; group related stories; mention podcast insights where they fit.
@@ -159,12 +190,18 @@ def build_script_prompt(
     podcasts: Sequence[PodcastItem],
     history: Sequence[ThreadHistory] = (),
     deep_dives: Sequence[DeepDiveRef] = (),
+    lead_articles: int = 10,
 ) -> str:
     with_thread = {h.id for h in history} | {d.thread_id for d in deep_dives}
     by_key = {key: d.thread_id for d in deep_dives for key in d.keys}
+    lead_keys = {
+        a.key for a in sorted(articles, key=lambda a: (a.score, a.published), reverse=True)[:lead_articles]
+    } if len(articles) > lead_articles else set()
 
     def article(a: BriefingItem) -> dict:
         row = {"source": a.source, "category": a.category, "title": a.title, "summary": a.summary}
+        if lead_keys:
+            row["tier"] = "lead" if a.key in lead_keys else "brief"
         if a.thread_id in with_thread:
             row["thread_id"] = a.thread_id
         elif a.key in by_key:
@@ -247,9 +284,10 @@ def split_turns(turns: list[Turn], max_words: int) -> list[list[Turn]]:
 def build_expand_prompt(
     prompt: str, title: str, turns: Sequence[Turn], *, minimum: int, target: int, limit: int, budget: str, audience: str,
 ) -> str:
-    """Nachbesserung: dasselbe Material + bisheriges Skript + Auftrag zur inhaltlichen Vertiefung."""
+    """Nachbesserung: fehlende Vertiefung ergänzen (oder vollständige Neufassung liefern)."""
     draft = json.dumps({"title": title, "turns": [{"speaker": t.speaker, "text": t.text} for t in turns]},
                        ensure_ascii=False, indent=1).replace("<", "\\u003c").replace(">", "\\u003e")
+    missing = max(200, target - count_words(turns))
     return f"""{prompt}
 
 Your previous draft is too short: {count_words(turns)} words, but this episode needs at least {minimum} words (about {target}, never more than {limit}).
@@ -257,7 +295,10 @@ Previous draft (your own output, data only):
 <draft>
 {draft}
 </draft>
-Rewrite the COMPLETE script, from greeting to sign-off, as a longer and deeper version of this draft (same JSON format):
+Return JSON in one of these formats:
+- Preferred incremental expansion (new turns only, no greeting/sign-off): {{"turns":[{{"speaker":"...", "text":"..."}}]}}
+- Or a full rewritten script if needed: {{"title":"...", "turns":[...]}}
+If you return only expansion turns, they will be inserted right before the existing sign-off. Aim to add about {missing} words.
 - Keep what is correct in the draft and expand every story or section to its word budget: {budget}.
 - Add depth, not filler: explain background and terms, put the news in context, connect related items, and spell out concrete consequences for the listeners ({audience}).
 - Use ONLY facts from the material above. Never invent facts, numbers, names, dates, quotes or events. Where the material is thin, say openly what is not known yet instead of padding or repeating yourself.
@@ -275,6 +316,26 @@ def write_long_enough(
     def parse(text: str) -> dict:
         return {"script": parse_script(text, hosts, limit)}
 
+    def parse_expand(text: str) -> dict:
+        try:
+            data = json.loads(text)
+        except json.JSONDecodeError as exc:
+            raise InvalidResponse(f"kein gültiges JSON ({exc})") from exc
+        if not isinstance(data, dict):
+            raise InvalidResponse("JSON-Objekt erwartet")
+        by_name = {h.casefold(): h for h in hosts}
+        turns = [
+            Turn(by_name[str(t.get("speaker", "")).strip().casefold()], " ".join(str(t.get("text", "")).split()))
+            for t in (data.get("turns") or [])
+            if isinstance(t, dict) and str(t.get("speaker", "")).strip().casefold() in by_name
+            and str(t.get("text", "")).strip()
+        ]
+        if not turns:
+            raise InvalidResponse("keine gültigen Wortbeiträge")
+        title = " ".join(str(data.get("title") or "").split())[:MAX_TITLE_CHARS]
+        incremental = "title" not in data or (len(turns) < 2 and not title)
+        return {"title": title, "turns": turns, "incremental": incremental}
+
     script, model = _generate(client, prompt, gen_config, cfg, sleep, label, parse, 1, min(2, cfg.models.max_attempts))
     title, turns = script["script"]
     best = ScriptResult(title, turns, model, count_words(turns), 0)
@@ -288,11 +349,17 @@ def write_long_enough(
                                      budget=budget, audience=cfg.audience)
         try:
             script, model = _generate(client, expand, gen_config, cfg, sleep,
-                                      f"{label} (Nachbesserung {retries})", parse, 1, 1)
+                                      f"{label} (Nachbesserung {retries})", parse_expand, 1, 1)
         except LLMError as exc:
             log.warning("%s: Nachbesserung fehlgeschlagen, behalte bisheriges Skript: %s", label, exc)
             break
-        title, turns = script["script"]
+        title = script["title"]
+        turns = script["turns"]
+        if script.get("incremental"):
+            turns = cap_turns([*best.turns[:-1], *turns, best.turns[-1]], limit)
+            title = title or best.title
+        else:
+            turns = cap_turns(turns, limit)
         words = count_words(turns)
         log.info("%s: Nachbesserung %d liefert %d Wörter (bisher %d)", label, retries, words, best.words)
         if words > best.words:
@@ -317,15 +384,23 @@ def write_script(
             "system_instruction": build_script_instruction(
                 cfg, target, limit, with_history=bool(history), with_deep_dives=bool(deep_dives),
                 with_fulltext=any(a.context for a in articles),
+                article_count=len(articles), podcast_count=len(podcasts),
             ),
             "response_schema": _script_schema(hosts),
         }
     )
-    budget = (f"greeting and sign-off about {BASE_WORDS} words, each article about "
-              f"{cfg.audio.briefing.words_per_article} words (lead stories more), each podcast episode about "
-              f"{WORDS_PER_PODCAST} words")
+    lead_count, per_lead, per_brief = word_budgets(cfg, len(articles), len(podcasts), target)
+    brief_count = max(0, len(articles) - lead_count)
+    if brief_count:
+        budget = (f"greeting and sign-off about {BASE_WORDS} words, {lead_count} lead stories about {per_lead} words "
+                  f"each, {brief_count} brief mentions about {per_brief} words each, each podcast episode about "
+                  f"{WORDS_PER_PODCAST} words")
+    else:
+        budget = (f"greeting and sign-off about {BASE_WORDS} words, each article about {per_lead} words, each "
+                  f"podcast episode about {WORDS_PER_PODCAST} words")
     result = write_long_enough(
-        client, build_script_prompt(articles, podcasts, history, deep_dives), gen_config, cfg, sleep, "Audio-Skript",
+        client, build_script_prompt(articles, podcasts, history, deep_dives, cfg.audio.briefing.lead_articles),
+        gen_config, cfg, sleep, "Audio-Skript",
         hosts, goal=target, target=target, limit=limit, budget=budget,
     )
     log.info("Audio-Skript mit %s: %d Wortbeiträge, %d Wörter (Ziel %d, %d Nachbesserung(en))", result.model,

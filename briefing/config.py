@@ -84,6 +84,9 @@ class Feed(_Strict):
     name: str | None = None
     enabled: bool = True
     max_items: int | None = Field(None, ge=1, le=200)
+    user_agent: str | None = None
+    fallback_url: str | None = None
+    inline_transcript: bool = False
     # rss = RSS/Atom; html = News-Übersichtsseite ohne Feed (Titel/Datum/Link aus <article>/<li> mit <time>)
     type: Literal["rss", "html"] = "rss"
 
@@ -95,6 +98,11 @@ class Feed(_Strict):
             raise ValueError(f"ungültige Feed-URL: {value}")
         return value
 
+    @field_validator("fallback_url")
+    @classmethod
+    def _fallback_url(cls, value: str | None) -> str | None:
+        return cls._http_url(value) if value else None
+
 
 class Host(_Strict):
     name: str = Field(min_length=1, max_length=30)
@@ -105,6 +113,7 @@ class Host(_Strict):
 class BriefingAudio(_Strict):
     max_minutes: int = Field(8, ge=2, le=30)
     words_per_article: int = Field(90, ge=30, le=300)       # Ziel = 150 + N × Artikel + 150 × Podcast-Folge
+    lead_articles: int = Field(10, ge=3, le=30)
     min_minutes: int = Field(5, ge=1, le=30)                # Untergrenze des Ziels …
     min_articles: int = Field(8, ge=1, le=100)              # … ab so vielen Meldungen
     max_tts_requests: int = Field(6, ge=1, le=30)           # Free-Tier-Schutz inkl. Wiederholungen
@@ -324,6 +333,7 @@ class Cluster(_Strict):
     """Meldungen desselben Themenstrangs am selben Tag als eine Karte (braucht archive für die Strang-Zuordnung)."""
 
     enabled: bool = True
+    max_per_cluster: int = Field(4, ge=2, le=10)
 
 
 _DEFAULT_PRIMARY = [

@@ -7,6 +7,8 @@ import html
 import io
 import logging
 import re
+import shutil
+import subprocess
 import urllib.error
 import urllib.request
 from collections.abc import Callable
@@ -28,6 +30,7 @@ TRACKING_PARAMS = frozenset(
     {"fbclid", "gclid", "dclid", "msclkid", "yclid", "mc_cid", "mc_eid", "igshid", "_hsenc", "_hsmi", "ref_src"}
 )
 _ACCEPT = "application/rss+xml, application/atom+xml, application/xml;q=0.9, text/xml;q=0.8, */*;q=0.5"
+_PODCAST_UA = "Mozilla/5.0 (compatible; Overcast/3.0; +http://overcast.fm/)"
 _BLOCK_TAGS = frozenset(
     {"p", "br", "div", "li", "ul", "ol", "h1", "h2", "h3", "h4", "h5", "h6", "blockquote", "tr", "td", "figure", "figcaption"}
 )
@@ -335,19 +338,54 @@ def parse_listing(feed: Feed, data: bytes, cfg: Config, now: datetime) -> tuple[
     return name, articles
 
 
-def _download(url: str, cfg: Config) -> bytes:
-    headers = {"User-Agent": cfg.fetch.user_agent, "Accept": _ACCEPT, "Accept-Encoding": "gzip"}
-    request = urllib.request.Request(url, headers=headers)
-    with urllib.request.urlopen(request, timeout=cfg.fetch.timeout_seconds) as response:
-        data = response.read(MAX_FEED_BYTES + 1)
-        encoding = (response.headers.get("Content-Encoding") or "").lower()
-    # Manche Server komprimieren auch ungefragt; urllib entpackt nicht selbst.
+def _decode_download(data: bytes, encoding: str = "") -> bytes:
     if encoding == "gzip" or data[:2] == b"\x1f\x8b":
         with gzip.GzipFile(fileobj=io.BytesIO(data)) as compressed:
             data = compressed.read(MAX_FEED_BYTES + 1)
     if len(data) > MAX_FEED_BYTES:
         raise ValueError("Feed größer als 10 MB")
     return data
+
+
+def _curl_download(url: str, cfg: Config, ua: str) -> bytes:
+    curl = shutil.which("curl")
+    if not curl:
+        raise RuntimeError("curl nicht verfügbar")
+    command = [
+        curl, "-fsSL", "--compressed",
+        "--max-time", str(cfg.fetch.timeout_seconds),
+        "--max-filesize", str(MAX_FEED_BYTES),
+        "-A", ua,
+        "-H", f"Accept: {_ACCEPT}",
+        url,
+    ]
+    result = subprocess.run(
+        command, capture_output=True, timeout=cfg.fetch.timeout_seconds + 5, check=False
+    )
+    if result.returncode:
+        stderr = result.stderr.decode("utf-8", "replace").strip()
+        raise RuntimeError(stderr or f"curl fehlgeschlagen (Exit {result.returncode})")
+    return _decode_download(result.stdout)
+
+
+def _download(url: str, cfg: Config, *, user_agent: str | None = None) -> bytes:
+    ua = user_agent or cfg.fetch.user_agent
+    headers = {"User-Agent": ua, "Accept": _ACCEPT, "Accept-Encoding": "gzip"}
+    request = urllib.request.Request(url, headers=headers)
+    try:
+        with urllib.request.urlopen(request, timeout=cfg.fetch.timeout_seconds) as response:
+            data = response.read(MAX_FEED_BYTES + 1)
+            encoding = (response.headers.get("Content-Encoding") or "").lower()
+        return _decode_download(data, encoding)
+    except urllib.error.HTTPError as exc:
+        if exc.code != 403:
+            raise
+        try:
+            return _curl_download(url, cfg, ua)
+        except Exception:
+            if ua == _PODCAST_UA:
+                raise
+            return _curl_download(url, cfg, _PODCAST_UA)
 
 
 def _describe(exc: Exception) -> str:
@@ -377,11 +415,22 @@ def fetch_all(
     def work(feed: Feed) -> FeedResult:
         parse = parse_listing if feed.type == "html" else parse_feed
         try:
-            name, articles = parse(feed, fetch(feed.url, cfg), cfg, now)
+            urls = [feed.url, *( [feed.fallback_url] if feed.fallback_url else [])]
+            last_error: Exception | None = None
+            for url in urls:
+                try:
+                    data = _download(url, cfg, user_agent=feed.user_agent) if download is None else fetch(url, cfg)
+                    parsed_feed = feed if url == feed.url else feed.model_copy(update={"url": url})
+                    name, articles = parse(parsed_feed, data, cfg, now)
+                    return FeedResult(feed, name, ok=True, articles=articles)
+                except Exception as exc:
+                    last_error = exc
+            if last_error is None:
+                raise ValueError("kein Feed abgerufen")
+            raise last_error
         except Exception as exc:
             name = feed.name or urlsplit(feed.url).hostname or feed.url
             return FeedResult(feed, name, ok=False, error=_describe(exc))
-        return FeedResult(feed, name, ok=True, articles=articles)
 
     with ThreadPoolExecutor(max_workers=min(cfg.fetch.max_workers, len(feeds))) as pool:
         return list(pool.map(work, feeds))

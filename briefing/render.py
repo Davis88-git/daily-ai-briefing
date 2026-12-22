@@ -166,11 +166,23 @@ def drop_covered(items: list[BriefingItem], podcasts: list[PodcastItem]) -> list
 
 def build_items(candidates: list[Article], assessments: dict[str, Assessment], cfg: Config) -> list[BriefingItem]:
     """Merge per ID: Titel, URL, Quelle und Zeitpunkt stammen ausschließlich aus dem Feed."""
-    items = [
-        BriefingItem(a.title, a.url, a.source, a.published, v.category, v.relevance_score, v.summary, a.key)
-        for a in candidates
-        if (v := assessments.get(a.key)) is not None and v.relevance_score >= cfg.filter.min_score
-    ]
+    resolve_threads = cfg.cluster.enabled and cfg.archive.enabled
+    slugify = None
+    if resolve_threads:
+        from .archive import slugify as _slugify
+        slugify = _slugify
+    items: list[BriefingItem] = []
+    for article in candidates:
+        verdict = assessments.get(article.key)
+        if verdict is None or verdict.relevance_score < cfg.filter.min_score:
+            continue
+        thread_id = None
+        if resolve_threads:
+            thread_id = verdict.thread_id or (slugify(verdict.new_thread_title) if verdict.new_thread_title else None)
+        items.append(BriefingItem(
+            article.title, article.url, article.source, article.published, verdict.category,
+            verdict.relevance_score, verdict.summary, article.key, thread_id,
+        ))
     return select_items(items, cfg)
 
 
@@ -179,10 +191,28 @@ def select_items(items: Sequence[BriefingItem], cfg: Config) -> list[BriefingIte
     ranked = sorted(items, key=lambda i: (i.score, i.published), reverse=True)
     per_source: dict[str, int] = {}
     selected: list[BriefingItem] = []
+    cards = 0
+    per_cluster: dict[str, int] = {}
     for item in ranked:
-        if per_source.get(item.source, 0) < cfg.filter.max_items_per_source:
-            per_source[item.source] = per_source.get(item.source, 0) + 1
-            selected.append(item)
+        if per_source.get(item.source, 0) >= cfg.filter.max_items_per_source:
+            continue
+        if cfg.cluster.enabled and item.thread_id:
+            count = per_cluster.get(item.thread_id, 0)
+            if count >= cfg.cluster.max_per_cluster:
+                continue
+            if not count:
+                if cards >= cfg.filter.max_items_on_page:
+                    continue
+                cards += 1
+            per_cluster[item.thread_id] = count + 1
+        else:
+            if cards >= cfg.filter.max_items_on_page:
+                continue
+            cards += 1
+        per_source[item.source] = per_source.get(item.source, 0) + 1
+        selected.append(item)
+    if cfg.cluster.enabled:
+        return selected
     return selected[: cfg.filter.max_items_on_page]
 
 
