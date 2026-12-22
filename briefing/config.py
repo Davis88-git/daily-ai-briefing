@@ -32,7 +32,7 @@ class Site(_Strict):
     short_name: str = "KI-Briefing"
     description: str = "Kuratierte KI-News des Tages"
     timezone: str = "Europe/Berlin"
-    # Absolute Adresse der Seite (für podcast.xml); None = Pages-URL aus dem Workflow (SITE_BASE_URL).
+    # Absolute Adresse der Seite (für Feeds); None = Pages-URL aus dem Workflow (SITE_BASE_URL).
     base_url: str | None = None
 
     @field_validator("base_url")
@@ -282,6 +282,13 @@ class Episodes(_Strict):
     max_total_mb: int = Field(300, ge=10, le=900)       # GitHub Pages: max. 1 GB je Seite
 
 
+class ArticleFeeds(_Strict):
+    enabled: bool = True
+    top_min_score: int = Field(8, ge=1, le=10)
+    max_days: int = Field(14, ge=1, le=90)
+    max_entries: int = Field(100, ge=10, le=500)
+
+
 def _clean_domains(value: list[str]) -> list[str]:
     cleaned = [d.strip().lower().removeprefix("www.") for d in value]
     for domain in cleaned:
@@ -394,6 +401,7 @@ class Config(_Strict):
     archive: Archive = Field(default_factory=lambda: Archive(enabled=False))
     deepdive: Deepdive = Field(default_factory=lambda: Deepdive(enabled=False))
     episodes: Episodes = Field(default_factory=lambda: Episodes(enabled=False))
+    article_feeds: ArticleFeeds = Field(default_factory=ArticleFeeds)
     scout: Scout = Field(default_factory=Scout)
     pages: Pages = Field(default_factory=lambda: Pages(enabled=False))
     weekly: Weekly = Field(default_factory=lambda: Weekly(enabled=False))

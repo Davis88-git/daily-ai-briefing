@@ -9,6 +9,29 @@
     <ul class="plain" id="hits"></ul>
   </section>
 {% endif %}
+{% if radar and radar.threads %}
+  <section class="category">
+    <h2>{{ ui.radar }}</h2>
+    <div class="spark">
+{% for item in radar.threads %}
+      <figure>
+        <figcaption><a href="{{ item.href }}">{{ item.title }}</a><span class="radar-count">{{ ui.radar_counts.format(recent=item.recent_count, month=item.month_count) }}</span></figcaption>
+        <svg viewBox="0 0 120 30" aria-hidden="true"><polyline fill="none" stroke="currentColor" stroke-width="2" points="{{ item.points }}"/></svg>
+      </figure>
+{% endfor %}
+    </div>
+  </section>
+{% endif %}
+{% if radar and radar.categories %}
+  <section class="category">
+    <h2>{{ ui.distribution }}</h2>
+    <ul class="plain radar-bars">
+{% for cat in radar.categories %}
+      <li><span>{{ cat.name }}</span><svg class="bar-svg" viewBox="0 0 160 8" aria-hidden="true"><rect x="0" y="0" width="{{ cat.bar_width }}" height="8" rx="4" fill="currentColor"/></svg><span>{{ cat.count }}</span></li>
+{% endfor %}
+    </ul>
+  </section>
+{% endif %}
 {% if weeks %}
   <section class="category">
     <h2>{{ ui.weeks }}</h2>

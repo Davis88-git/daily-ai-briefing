@@ -27,7 +27,7 @@ from briefing.audio import (
     SAMPLE_RATE, AudioEpisode, DeepDiveRef, Turn, build_script_instruction, build_script_prompt, cap_turns,
     encode_mp3, extract_audio, parse_script, split_turns, synthesize, target_words, write_script,
 )
-from briefing.config import Archive, Audio, Config, ConfigError, Deepdive, Episodes, Feed, Podcasts, Scout, load_config
+from briefing.config import Archive, ArticleFeeds, Audio, Config, ConfigError, Deepdive, Episodes, Feed, Podcasts, Scout, load_config
 from briefing.config import BriefingAudio
 from briefing.deepdive import (
     DeepDivePlan, build_deepdive_prompt, choose_deepdives, deepdive_words, enrich_plan, select_deepdives,
@@ -959,7 +959,9 @@ class RunDeepDiveTests(unittest.TestCase):
             self.assertTrue((tmp / "seen.json").exists())
 
     def test_disabled_deepdive_and_episodes_keep_previous_behavior(self):
-        cfg = make_config().model_copy(update={"audio": Audio(), "archive": Archive()})
+        cfg = make_config().model_copy(update={
+            "audio": Audio(), "archive": Archive(), "article_feeds": ArticleFeeds(enabled=False),
+        })
         with tempfile.TemporaryDirectory() as tmp:
             tmp = Path(tmp)
             make_episode, make_deepdive = self.run_once(tmp, cfg, AssertionError("nicht aufrufen"))
@@ -1607,7 +1609,9 @@ class WeeklyTests(unittest.TestCase):
             self.assertIn("&lt;script&gt;alert", html)
             self.assertNotIn("<script>alert", html)
             self.assertIn('href="../thema/eu-ai-act.html"', html)
-            self.assertIn("script-src 'none'", html)
+            scripts = re.findall(r"<script>(.*?)</script>", html, re.S)
+            self.assertEqual(len(scripts), 1)
+            self.assertIn(f"script-src {csp_hash(scripts[0])};", html)
 
 
 class RunPhase4Tests(unittest.TestCase):

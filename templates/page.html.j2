@@ -1,10 +1,14 @@
 {% set css %}{% include "style.css" %}{% endset %}
-{% set js %}{% if script %}{% include script %}{% endif %}{% endset %}
+{% set inline = namespace(scripts=[]) %}
+{% for script in scripts %}
+{% set js %}{% include script %}{% endset %}
+{% set inline.scripts = inline.scripts + [js] %}
+{% endfor %}
 <!doctype html>
 <html lang="{{ lang }}">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src {{ css|csp_hash }}; script-src {% if script %}{{ js|csp_hash }}{% else %}'none'{% endif %}; connect-src 'self'; img-src 'self'; media-src 'self'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src {{ css|csp_hash }}; script-src {% for js in inline.scripts %}{{ js|csp_hash }}{% if not loop.last %} {% endif %}{% else %}'none'{% endfor %}; connect-src 'self'; img-src 'self'; media-src 'self'; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="color-scheme" content="light dark">
 <meta name="robots" content="noindex, nofollow">
@@ -20,6 +24,11 @@
 {% if subtitle %}
   <p class="meta">{{ subtitle }}</p>
 {% endif %}
+{% if copy_mode %}
+  <div class="actions">
+    <button type="button" class="copy-md" data-copy-md="{{ copy_mode }}" data-copied="{{ ui.copied }}" data-copy-error="{{ ui.copy_error }}">{{ ui.copy_md }}</button>
+  </div>
+{% endif %}
 </header>
 <main class="wrap">
 {% block content %}{% endblock %}
@@ -34,8 +43,8 @@
 {% block footer %}{% endblock %}
   <p>{{ stamp }}</p>
 </footer>
-{% if script %}
+{% for js in inline.scripts %}
 <script>{{ js }}</script>
-{% endif %}
+{% endfor %}
 </body>
 </html>

@@ -47,6 +47,15 @@ UI = {
         "deepdive": "Deep Dive",
         "subscribe": "Podcast abonnieren",
         "subscribe_note": "RSS-Feed für Podcast-Apps mit Briefing und Deep Dives:",
+        "news_feed": "📰 News-Feed (Atom)",
+        "top_feed": "★ Top-Feed",
+        "copy_md": "Als Markdown kopieren",
+        "copy_top_md": "Top-Meldungen kopieren",
+        "copied": "✓ Kopiert!",
+        "copy_error": "Kopieren fehlgeschlagen",
+        "offline_save": "Offline speichern",
+        "offline_ready": "✓ Offline verfügbar",
+        "offline_error": "Erneut versuchen",
         "thread": "Teil von: {title} · seit {since} · {count}",
         "primary": "Primärquelle",
         "cluster": "{n} Quellen berichten",
@@ -98,6 +107,15 @@ UI = {
         "deepdive": "Deep dive",
         "subscribe": "Subscribe to the podcast",
         "subscribe_note": "RSS feed for podcast apps with briefings and deep dives:",
+        "news_feed": "📰 News feed (Atom)",
+        "top_feed": "★ Top feed",
+        "copy_md": "Copy as Markdown",
+        "copy_top_md": "Copy top stories",
+        "copied": "✓ Copied!",
+        "copy_error": "Could not copy",
+        "offline_save": "Save offline",
+        "offline_ready": "✓ Available offline",
+        "offline_error": "Try again",
         "thread": "Part of: {title} · since {since} · {count}",
         "primary": "Primary source",
         "cluster": "{n} sources report",
@@ -355,6 +373,7 @@ def _podcast_view(
         "duration": duration,
         "iso": item.published.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "when": _short(item.published.astimezone(tz), lang),
+        "top": item.score >= 9,
         "thread": thread,
         "thread_href": topic_href if thread and topic_href else "",
     }
@@ -470,15 +489,17 @@ def render_site(
     deepdives: list[AudioEpisode] | None = None,
     keep_files: set[str] | None = None,
     feed_url: str | None = None,
+    article_feed_files: Sequence[str] = (),
     links: list[dict[str, str]] | None = None,
     topic_ids: set[str] | None = None,
     feedback_issue_url: str | None = None,
     weekly_audio: AudioEpisode | None = None,
 ) -> str:
-    """Schreibt index.html, version.json, Manifest, Icons und ggf. MP3s nach out_dir. Rückgabe: Version.
+    """Schreibt index.html, version.json, Manifest, statische Dateien (inkl. sw.js) und ggf. MP3s. Rückgabe: Version.
 
     keep_files: Folgen-Dateien aus dem Episodenarchiv, die in out_dir bleiben; alle anderen werden entfernt.
     links: zusätzliche Navigation (Archiv, Wochenrückblick, Status); topic_ids: Stränge mit eigener Themenseite.
+    article_feed_files: Atom-Dateien, die der Lauf mit dieser Ausgabe veröffentlicht.
     weekly_audio: heute erzeugte Wochenrückblick-Folge (Player oben, Datei nach out_dir).
     """
     podcasts = podcasts or []
@@ -545,6 +566,10 @@ def render_site(
         ],
         players=[_audio_view(a, lang, cfg.audio.language) for a in episodes],
         feed_url=feed_url,
+        article_feed_links=[
+            {"href": filename, "label": label}
+            for filename, label in zip(article_feed_files, (ui["news_feed"], ui["top_feed"]))
+        ],
         notes=info.notes,
         empty_text=ui["empty"].format(min=cfg.filter.min_score),
         ai_note=ui["ai_note"].format(models=models) if models else "",
