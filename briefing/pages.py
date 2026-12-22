@@ -47,6 +47,9 @@ PAGE_UI = {
         "search_capped": "{n} Treffer, die ersten {max} angezeigt",
         "search_empty": "Keine Treffer.",
         "search_error": "Suchindex nicht verfügbar.",
+        "filter_categories": "Kategorien",
+        "filter_tags": "Tags",
+        "filter_reset": "Filter zurücksetzen",
         "days": "Tage",
         "topics": "Themenstränge",
         "weeks": "Wochenrückblicke",
@@ -88,6 +91,9 @@ PAGE_UI = {
         "search_capped": "{n} results, showing the first {max}",
         "search_empty": "No results.",
         "search_error": "Search index unavailable.",
+        "filter_categories": "Categories",
+        "filter_tags": "Tags",
+        "filter_reset": "Reset filters",
         "days": "Days",
         "topics": "Story threads",
         "weeks": "Weekly reviews",
@@ -177,12 +183,17 @@ def _search_rows(archive: ArchiveStore, cfg: Config, topics: set[str]) -> Iterat
             url = safe_url(entry.get("url"))
             if not url:
                 continue
-            row = {"d": day, "t": str(entry.get("title") or ""), "u": url, "s": str(entry.get("source") or ""),
-                   "c": str(entry.get("category") or "")}
+            row: dict[str, object] = {
+                "d": day, "t": str(entry.get("title") or ""), "u": url,
+                "s": str(entry.get("source") or ""), "c": str(entry.get("category") or ""),
+            }
             if cfg.pages.summary_chars:
                 row["z"] = truncate(" ".join(str(entry.get("summary") or "").split()), cfg.pages.summary_chars)
             if (thread_id := str(entry.get("thread_id") or "")) in topics:
                 row["th"] = thread_id
+            tags = [str(t).strip() for t in entry.get("tags") or [] if str(t).strip()]
+            if tags:
+                row["g"] = tags
             yield row
 
 
@@ -227,7 +238,8 @@ def render_archive(
     topics = topic_ids(archive, cfg.pages.max_topic_pages) if cfg.pages.topic_pages else set()
     primary = cfg.quality.primary_domains if cfg.quality.primary_badge else ()
     order = {name: n for n, name in enumerate(cfg.categories)}
-    days = sorted(archive.days)
+    days = sorted(set(archive.days) | {d for d, ps in archive.podcasts.items() if ps})
+    day_set = set(days)
 
     def entry_view(entry: dict, root: str) -> dict | None:
         url = safe_url(entry.get("url"))
@@ -238,23 +250,47 @@ def render_archive(
             "title": str(entry.get("title") or url), "url": url, "source": str(entry.get("source") or ""),
             "summary": str(entry.get("summary") or ""), "top": _int(entry.get("score")) >= 9,
             "primary": bool(primary) and is_primary(url, primary),
+            "tags": [str(t).strip() for t in entry.get("tags") or [] if str(t).strip()],
+            "thread": thread.title if thread else "",
+            "thread_href": f"{root}{TOPIC_DIR}/{thread.id}.html" if thread and thread.id in topics else "",
+        }
+
+    def podcast_view(entry: dict, root: str) -> dict | None:
+        url = safe_url(entry.get("url"))
+        if not url:
+            return None
+        thread = archive.threads.get(str(entry.get("thread_id") or ""))
+        duration = _int(entry.get("duration"))
+        return {
+            "title": str(entry.get("title") or url), "url": url, "show": str(entry.get("show") or ""),
+            "summary": str(entry.get("summary") or ""),
+            "points": [str(p) for p in entry.get("points") or [] if str(p).strip()],
+            "duration": UI[lang]["minutes"].format(n=duration) if duration else "",
             "thread": thread.title if thread else "",
             "thread_href": f"{root}{TOPIC_DIR}/{thread.id}.html" if thread and thread.id in topics else "",
         }
 
     written: set[str] = set()
     for n, day in enumerate(days):
-        entries = sorted(archive.days[day], key=lambda e: (order.get(str(e.get("category")), len(order)), -_int(e.get("score"))))
+        entries = sorted(
+            archive.days.get(day, []),
+            key=lambda e: (order.get(str(e.get("category")), len(order)), -_int(e.get("score"))),
+        )
         groups: dict[str, list[dict]] = {}
         for entry in entries:
             if (view := entry_view(entry, "../")) is not None:
                 groups.setdefault(str(entry.get("category") or "–"), []).append(view)
+        day_podcasts = [v for e in archive.podcasts.get(day, []) if (v := podcast_view(e, "../")) is not None]
         when = date.fromisoformat(day)
+        subtitle = _plural(UI[lang]["count"], sum(len(g) for g in groups.values()))
+        if day_podcasts:
+            subtitle += " · " + _plural(UI[lang]["episodes"], len(day_podcasts))
         writer.write(
             f"{ARCHIVE_DIR}/{day}.html", "archive_day.html.j2",
             title=_long_date(when, lang), heading=_long_date(when, lang),
-            subtitle=_plural(UI[lang]["count"], sum(len(g) for g in groups.values())),
+            subtitle=subtitle,
             groups=[{"name": name, "entries": members} for name, members in groups.items()],
+            podcasts=day_podcasts,
             archive_href="index.html",
             prev={"href": f"{days[n - 1]}.html", "label": short_date(date.fromisoformat(days[n - 1]), lang)} if n else None,
             next={"href": f"{days[n + 1]}.html", "label": short_date(date.fromisoformat(days[n + 1]), lang)}
@@ -266,11 +302,11 @@ def render_archive(
     writer.write(
         f"{ARCHIVE_DIR}/index.html", "archive_index.html.j2",
         title=PAGE_UI[lang]["archive_title"], heading=PAGE_UI[lang]["archive_title"],
-        subtitle=_plural(UI[lang]["count"], sum(len(archive.days[d]) for d in days)),
+        subtitle=_plural(UI[lang]["count"], sum(len(archive.days.get(d, [])) for d in days)),
         search=cfg.pages.search,
         script="search.js" if cfg.pages.search else None,
         days=[{"href": f"{d}.html", "label": _long_date(date.fromisoformat(d), lang),
-               "count": _plural(UI[lang]["count"], len(archive.days[d]))} for d in reversed(days)],
+               "count": _plural(UI[lang]["count"], len(archive.days.get(d, [])))} for d in reversed(days)],
         topics=[{"href": f"../{TOPIC_DIR}/{t.id}.html", "title": t.title, "meta": _topic_meta(t, lang)}
                 for t in threads[:MAX_TOPICS_ON_INDEX]],
         weeks=[{"href": f"../{WEEK_DIR}/{w['week']}.html", "label": week_label(w["week"], lang),
@@ -285,13 +321,13 @@ def render_archive(
     elif search_path.exists():
         search_path.unlink()
 
-    summaries = {(d, str(e.get("key"))): str(e.get("summary") or "") for d, es in archive.days.items() for e in es}
+    summaries = archive._summaries()
     for thread_id in topics:
         thread = archive.threads[thread_id]
         timeline = [
             {"date": short_date(date.fromisoformat(e.date), lang), "url": safe_url(e.url), "headline": e.headline,
              "source": e.source, "point": summaries.get((e.date, e.key), ""),
-             "day_href": f"../{ARCHIVE_DIR}/{e.date}.html" if e.date in archive.days else ""}
+             "day_href": f"../{ARCHIVE_DIR}/{e.date}.html" if e.date in day_set else ""}
             for e in thread.timeline
         ]
         writer.write(

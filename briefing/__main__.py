@@ -327,10 +327,10 @@ def run(args: argparse.Namespace) -> int:
         loaded = load_transcripts(new_episodes, cfg)
         log.info("%d neue Podcast-Folge(n), %d Transkript(e) geladen", len(new_episodes), len(loaded))
         if loaded and args.dry_run:
-            digested = mock_digest(loaded, cfg)
+            digested = mock_digest(loaded, cfg, open_threads)
         elif loaded:
             try:
-                digested, podcast_model = digest_podcasts(loaded, cfg, client=client)
+                digested, podcast_model = digest_podcasts(loaded, cfg, client=client, threads=open_threads)
                 models.append(podcast_model)
             except LLMError as exc:
                 # Optionaler Teil: Artikel erscheinen trotzdem, Folgen werden beim nächsten Lauf nachgeholt.
@@ -346,18 +346,19 @@ def run(args: argparse.Namespace) -> int:
     if archive is not None:
         try:
             # Nur im Speicher; gespeichert wird erst nach erfolgreichem Rendering.
-            merged, day_podcasts, earlier = items, podcast_items, set()
+            merged, earlier = items, set()
+            recorded_pods = archive.record_podcasts(podcast_items, digested, today, cfg.archive)
+            day_podcasts = recorded_pods
             if cfg.archive.carry_over:
                 # Tagesbriefing kumulativ: Meldungen/Folgen früherer Läufe desselben lokalen Tages bleiben auf der Seite.
                 day_podcasts = merge_podcasts(
-                    podcast_items, archive.day_podcasts(today, cfg.site.timezone, [p.url for p in podcast_items])
+                    recorded_pods, archive.day_podcasts(today, cfg.site.timezone, [p.url for p in recorded_pods])
                 )
                 previous = archive.day_items(
                     today, cfg.site.timezone, cfg.categories, cfg.filter.min_score, {i.key for i in items}
                 )
                 earlier = {i.key for i in previous}
                 merged = select_items(drop_covered(items + previous, day_podcasts), cfg)
-                archive.record_podcasts(podcast_items, today, cfg.archive)
             fresh = archive.record([i for i in merged if i.key not in earlier], assessments, today, cfg.archive)
             by_key = {i.key: i for i in fresh}
             items = [by_key.get(i.key, i) for i in merged]
@@ -366,8 +367,8 @@ def run(args: argparse.Namespace) -> int:
             if cfg.archive.carry_over:
                 log.info("Tagesbriefing %s: %d neue + %d Meldung(en) aus früheren Läufen heute, %d Podcast-Folge(n) "
                          "(%d neu)", today, len(items) - carried, carried, len(podcast_items), new_podcasts)
-            history = archive.history(items, today, cfg.archive.history_days)
-            badges = archive.badges(items)
+            history = archive.history(items, today, cfg.archive.history_days, podcast_items)
+            badges = archive.badges(items, podcast_items)
             log.info("Archiv: %d Meldung(en) mit Strang, %d Strang/Stränge mit Vorgeschichte",
                      sum(1 for i in items if i.thread_id), len(history))
         except Exception as exc:

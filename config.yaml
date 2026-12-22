@@ -77,6 +77,17 @@ categories:
   - "Automotive & Robotik"
   - "Sonstiges"
 
+# Strukturierte Engineering-Tags (0 zusätzliche Requests; Gemini vergibt 0–2 passende Tags je relevanter Meldung).
+tags:
+  - "Open Weights"
+  - "Coding & Agents"
+  - "Benchmark"
+  - "Paper"
+  - "Automotive"
+  - "EU AI Act"
+  - "Security"
+  - "On-Device"
+
 # RSS/Atom-Feeds. Optional je Feed: name (sonst Feed-Titel), enabled (Standard true), max_items,
 # type (rss = Standard; html = News-Übersichtsseite ohne Feed: Titel, Link und Datum aus <article>/<li> mit <time>,
 # nur Links der eigenen Website; erkennt der Adapter nichts mehr, erscheint der Feed als „nicht erreichbar“).

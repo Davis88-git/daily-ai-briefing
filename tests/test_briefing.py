@@ -1893,6 +1893,8 @@ class DailyCarryOverTests(unittest.TestCase):
             self.assertLessEqual(len(again.summary), 402)
             self.assertEqual(loaded.day_podcasts(NOW.date(), "Europe/Berlin", ["https://example.com/ep1"]), [])
             loaded.prune(NOW.date() + timedelta(days=1), 90)
+            self.assertIn(NOW.date().isoformat(), loaded.podcasts)
+            loaded.prune(NOW.date() + timedelta(days=91), 90)
             self.assertEqual(loaded.podcasts, {})
 
 

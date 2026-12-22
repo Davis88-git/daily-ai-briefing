@@ -113,6 +113,7 @@ class BriefingItem:
     thread_id: str | None = None
     # Volltext-Auszug nur für die Podcast-Skripte (nie auf der Seite, nie im Archiv).
     context: str = ""
+    tags: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -132,6 +133,8 @@ class PodcastItem:
     score: int
     summary: str
     key_points: tuple[str, ...]
+    key: str = ""
+    thread_id: str | None = None
 
 
 @dataclass
@@ -150,7 +153,10 @@ def build_podcast_items(
 ) -> list[PodcastItem]:
     """Merge per ID: Titel, Link, Sendung, Datum und Dauer stammen ausschließlich aus dem Feed."""
     items = [
-        PodcastItem(e.title, e.url, e.show, e.published, e.duration_minutes, d.relevance_score, d.summary, d.key_points)
+        PodcastItem(
+            e.title, e.url, e.show, e.published, e.duration_minutes, d.relevance_score, d.summary, d.key_points,
+            key=e.key,
+        )
         for e in episodes
         if (d := digests.get(e.key)) is not None and d.relevance_score >= cfg.filter.min_score
     ]
@@ -167,7 +173,7 @@ def drop_covered(items: list[BriefingItem], podcasts: list[PodcastItem]) -> list
 def build_items(candidates: list[Article], assessments: dict[str, Assessment], cfg: Config) -> list[BriefingItem]:
     """Merge per ID: Titel, URL, Quelle und Zeitpunkt stammen ausschließlich aus dem Feed."""
     items = [
-        BriefingItem(a.title, a.url, a.source, a.published, v.category, v.relevance_score, v.summary, a.key)
+        BriefingItem(a.title, a.url, a.source, a.published, v.category, v.relevance_score, v.summary, a.key, tags=v.tags)
         for a in candidates
         if (v := assessments.get(a.key)) is not None and v.relevance_score >= cfg.filter.min_score
     ]
@@ -246,6 +252,7 @@ def _item_view(
         "thread": thread,
         "thread_href": topic_href if thread and topic_href else "",
         "primary": bool(primary_domains) and is_primary(item.url, primary_domains),
+        "tags": list(item.tags),
         "others": [],
         "cluster_head": "",
     }
@@ -273,8 +280,15 @@ def cluster_head(members: Sequence[BriefingItem], lang: str) -> str:
     return UI[lang]["cluster_same"].format(n=len(members))
 
 
-def _podcast_view(item: PodcastItem, tz: ZoneInfo, lang: str) -> dict:
+def _podcast_view(
+    item: PodcastItem, tz: ZoneInfo, lang: str, badge: ThreadBadge | None = None, *, topic_href: str = ""
+) -> dict:
     duration = UI[lang]["minutes"].format(n=item.duration_minutes) if item.duration_minutes else ""
+    thread = ""
+    if badge:
+        since = (f"{badge.first_seen:%d.%m.%Y}" if lang == "de"
+                 else f"{UI['en']['months'][badge.first_seen.month - 1][:3]} {badge.first_seen.day}, {badge.first_seen.year}")
+        thread = UI[lang]["thread"].format(title=badge.title, since=since, count=_plural(UI[lang]["count"], badge.count))
     return {
         "title": item.title,
         "url": item.url,
@@ -284,6 +298,8 @@ def _podcast_view(item: PodcastItem, tz: ZoneInfo, lang: str) -> dict:
         "duration": duration,
         "iso": item.published.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "when": _short(item.published.astimezone(tz), lang),
+        "thread": thread,
+        "thread_href": topic_href if thread and topic_href else "",
     }
 
 
@@ -419,7 +435,13 @@ def render_site(
         stamp=_stamp(local_now, lang),
         items_line=items_line,
         groups=groups,
-        podcasts=[_podcast_view(p, tz, lang) for p in podcasts],
+        podcasts=[
+            _podcast_view(
+                p, tz, lang, threads.get(p.thread_id or ""),
+                topic_href=f"thema/{p.thread_id}.html" if (p.thread_id or "") in topic_ids else "",
+            )
+            for p in podcasts
+        ],
         players=[_audio_view(a, lang, cfg.audio.language) for a in episodes],
         feed_url=feed_url,
         notes=info.notes,

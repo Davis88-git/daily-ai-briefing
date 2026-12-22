@@ -16,7 +16,8 @@ from zoneinfo import ZoneInfo
 
 from .config import Archive as ArchiveConfig
 from .feeds import normalize_url, truncate
-from .llm import Assessment
+from .llm import Assessment, EpisodeDigest
+from .podcasts import episode_key
 from .render import BriefingItem, PodcastItem, ThreadBadge
 
 log = logging.getLogger(__name__)
@@ -102,10 +103,14 @@ def _int(value: object, default: int = 0) -> int:
         return default
 
 
+def _status_text(summary: str, title: str) -> str:
+    text = " ".join((summary or title).split())
+    return truncate(_SENTENCE_END.split(text, maxsplit=1)[0], MAX_STATUS_CHARS)
+
+
 def status_from(item: BriefingItem) -> str:
     """Deterministischer Strang-Stand: erster Satz der neuesten Zusammenfassung (sonst Feed-Titel)."""
-    text = " ".join((item.summary or item.title).split())
-    return truncate(_SENTENCE_END.split(text, maxsplit=1)[0], MAX_STATUS_CHARS)
+    return _status_text(item.summary, item.title)
 
 
 @dataclass
@@ -113,7 +118,7 @@ class ArchiveStore:
     path: Path
     threads: dict[str, Thread] = field(default_factory=dict)
     days: dict[str, list[dict]] = field(default_factory=dict)
-    # Podcast-Folgen der Seite je Tag – nur für weitere Läufe am selben Tag (Carry-over), nur der aktuelle Tag bleibt.
+    # Podcast-Folgen der Seite je Tag (Carry-over, Tagesarchiv, Story-Stränge und Wochenrückblick).
     podcasts: dict[str, list[dict]] = field(default_factory=dict)
 
     @classmethod
@@ -149,7 +154,7 @@ class ArchiveStore:
         return cls(path, threads, days, podcasts)
 
     def prune(self, today: date, retention_days: int) -> tuple[int, int]:
-        """Entfernt Tage und inaktive Stränge außerhalb der Aufbewahrung. Rückgabe: (Stränge, Tage)."""
+        """Entfernt Tage, Podcasts und inaktive Stränge außerhalb der Aufbewahrung. Rückgabe: (Stränge, Tage)."""
         cutoff = (today - timedelta(days=retention_days)).isoformat()
         stale = [tid for tid, t in self.threads.items() if t.last_updated < cutoff]
         for tid in stale:
@@ -157,7 +162,7 @@ class ArchiveStore:
         old_days = [day for day in self.days if day < cutoff]
         for day in old_days:
             del self.days[day]
-        self.podcasts = {day: entries for day, entries in self.podcasts.items() if day >= today.isoformat()}
+        self.podcasts = {day: entries for day, entries in self.podcasts.items() if day >= cutoff}
         return len(stale), len(old_days)
 
     def prompt_threads(self, today: date, cfg: ArchiveConfig) -> list[dict[str, str]]:
@@ -170,7 +175,7 @@ class ArchiveStore:
             for t in active[: cfg.max_threads_in_prompt]
         ]
 
-    def _resolve(self, verdict: Assessment | None, day: str) -> str | None:
+    def _resolve(self, verdict: Assessment | EpisodeDigest | None, day: str) -> str | None:
         if verdict is None:
             return None
         if verdict.thread_id and verdict.thread_id in self.threads:
@@ -208,13 +213,15 @@ class ArchiveStore:
                     thread.status = status_from(item)
                     updated.add(thread_id)
             if item.key not in known:
-                entry = {
+                entry: dict[str, object] = {
                     "key": item.key, "title": item.title, "url": item.url, "source": item.source,
                     "score": item.score, "category": item.category,
                     "summary": truncate(item.summary, cfg.summary_chars), "published": _stamp(item.published),
                 }
                 if thread_id:
                     entry["thread_id"] = thread_id
+                if item.tags:
+                    entry["tags"] = list(item.tags)
                 day_items.append(entry)
                 known.add(item.key)
             resolved[item.key] = thread_id
@@ -240,29 +247,75 @@ class ArchiveStore:
                 continue
             category = str(entry.get("category") or "")
             thread_id = str(entry.get("thread_id") or "") or None
+            tags = tuple(str(t).strip() for t in entry.get("tags") or [] if str(t).strip())
             result.append(BriefingItem(
                 title, url, str(entry.get("source") or ""), _when(entry.get("published"), fallback),
                 category if category in categories else categories[-1], score, str(entry.get("summary") or ""),
-                key, thread_id if thread_id in self.threads else None,
+                key, thread_id if thread_id in self.threads else None, tags=tags,
             ))
             skip.add(key)
         return result
 
-    def record_podcasts(self, items: Sequence[PodcastItem], today: date, cfg: ArchiveConfig) -> None:
-        """Legt die Podcast-Folgen der Seite für weitere Läufe am selben Tag ab (ohne Dubletten per URL)."""
+    def record_podcasts(
+        self,
+        items: Sequence[PodcastItem],
+        digests_or_today: Mapping[str, EpisodeDigest] | date | None = None,
+        today: date | ArchiveConfig | None = None,
+        cfg: ArchiveConfig | None = None,
+        *,
+        digests: Mapping[str, EpisodeDigest] | None = None,
+    ) -> list[PodcastItem]:
+        """Legt Podcast-Folgen ab und schreibt ggf. Themenstränge fort (abwärtskompatibel für 3- und 4-Arg-Aufrufe)."""
         if not items:
-            return
-        entries = self.podcasts.setdefault(today.isoformat(), [])
+            return []
+        if isinstance(digests_or_today, date):
+            actual_digests: Mapping[str, EpisodeDigest] = digests or {}
+            actual_today = digests_or_today
+            actual_cfg = today if isinstance(today, ArchiveConfig) else cfg
+        else:
+            actual_digests = digests if digests is not None else (digests_or_today or {})
+            actual_today = today if isinstance(today, date) else None
+            actual_cfg = cfg
+        if actual_today is None or actual_cfg is None:
+            raise TypeError("record_podcasts erfordert today (date) und cfg (ArchiveConfig)")
+
+        day = actual_today.isoformat()
+        entries = self.podcasts.setdefault(day, [])
         known = {normalize_url(str(e.get("url") or "")) for e in entries}
-        for item in items:
-            if normalize_url(item.url) in known:
-                continue
-            entries.append({
-                "title": item.title, "url": item.url, "show": item.show, "published": _stamp(item.published),
-                "duration": item.duration_minutes, "score": item.score,
-                "summary": truncate(item.summary, cfg.summary_chars), "points": list(item.key_points),
-            })
-            known.add(normalize_url(item.url))
+        updated: set[str] = set()
+        resolved: dict[str, tuple[str, str | None]] = {}
+        for item in sorted(items, key=lambda i: i.score, reverse=True):
+            norm_url = normalize_url(item.url)
+            item_key = item.key or episode_key(item.url)
+            verdict = actual_digests.get(item_key) or (actual_digests.get(item.key) if item.key else None)
+            thread_id = self._resolve(verdict, day)
+            if not thread_id and item.thread_id and item.thread_id in self.threads:
+                thread_id = item.thread_id
+            if thread_id:
+                thread = self.threads[thread_id]
+                if all(e.key != item_key for e in thread.timeline):
+                    thread.timeline.append(TimelineEntry(day, item.title, item.url, f"🎧 {item.show}", item_key))
+                    thread.timeline.sort(key=lambda e: e.date)
+                    del thread.timeline[: -actual_cfg.max_timeline_entries]
+                thread.last_updated = max(thread.last_updated, day)
+                if thread_id not in updated and not thread.status:
+                    thread.status = _status_text(item.summary, item.title)
+                    updated.add(thread_id)
+            if norm_url not in known:
+                entry: dict[str, object] = {
+                    "key": item_key, "title": item.title, "url": item.url, "show": item.show,
+                    "published": _stamp(item.published), "duration": item.duration_minutes, "score": item.score,
+                    "summary": truncate(item.summary, actual_cfg.summary_chars), "points": list(item.key_points),
+                }
+                if thread_id:
+                    entry["thread_id"] = thread_id
+                entries.append(entry)
+                known.add(norm_url)
+            resolved.setdefault(norm_url, (item_key, thread_id))
+        return [
+            replace(i, key=resolved[normalize_url(i.url)][0], thread_id=resolved[normalize_url(i.url)][1])
+            for i in items
+        ]
 
     def day_podcasts(self, today: date, tz: str, exclude_urls: Iterable[str] = ()) -> list[PodcastItem]:
         fallback = datetime.combine(today, time(), tzinfo=ZoneInfo(tz))
@@ -274,21 +327,38 @@ class ArchiveStore:
                 continue
             duration = _int(entry.get("duration"), 0) or None
             points = tuple(str(p) for p in entry.get("points") or [] if str(p).strip())
+            key = str(entry.get("key") or "") or episode_key(url)
+            thread_id = str(entry.get("thread_id") or "") or None
             result.append(PodcastItem(
                 title, url, str(entry.get("show") or ""), _when(entry.get("published"), fallback), duration,
                 _int(entry.get("score")), str(entry.get("summary") or ""), points,
+                key, thread_id if thread_id in self.threads else None,
             ))
             skip.add(normalize_url(url))
         return result
 
-    def history(self, items: list[BriefingItem], today: date, history_days: int) -> list[ThreadHistory]:
-        """Vorgeschichte (vor heute, innerhalb history_days) der Stränge heutiger Meldungen."""
+    def _summaries(self) -> dict[tuple[str, str], str]:
+        result = {(d, str(e.get("key"))): str(e.get("summary") or "") for d, es in self.days.items() for e in es}
+        for d, es in self.podcasts.items():
+            for e in es:
+                key = str(e.get("key") or "") or (episode_key(str(e.get("url"))) if e.get("url") else "")
+                if key:
+                    result.setdefault((d, key), str(e.get("summary") or ""))
+        return result
+
+    def history(
+        self, items: list[BriefingItem], today: date, history_days: int, podcasts: Sequence[PodcastItem] = ()
+    ) -> list[ThreadHistory]:
+        """Vorgeschichte (vor heute, innerhalb history_days) der Stränge heutiger Meldungen und Podcasts."""
         day = today.isoformat()
         cutoff = (today - timedelta(days=history_days)).isoformat()
-        today_keys = {i.key for i in items}
-        summaries = {(d, str(e.get("key"))): str(e.get("summary") or "") for d, es in self.days.items() for e in es}
+        today_keys = {i.key for i in items} | {p.key or episode_key(p.url) for p in podcasts}
+        summaries = self._summaries()
         result: list[ThreadHistory] = []
-        for thread_id in dict.fromkeys(i.thread_id for i in items if i.thread_id):
+        thread_ids = dict.fromkeys(
+            [*(i.thread_id for i in items if i.thread_id), *(p.thread_id for p in podcasts if p.thread_id)]
+        )
+        for thread_id in thread_ids:
             thread = self.threads.get(thread_id)
             if thread is None:
                 continue
@@ -305,21 +375,24 @@ class ArchiveStore:
         return result
 
     def timeline(self, thread_id: str, today: date) -> list[HistoryEntry]:
-        """Komplette gespeicherte Timeline eines Strangs (inkl. heute) mit Kernaussage aus den Tagesmeldungen."""
+        """Komplette gespeicherte Timeline eines Strangs (inkl. heute) mit Kernaussage aus den Tagesmeldungen/Podcasts."""
         thread = self.threads.get(thread_id)
         if thread is None:
             return []
-        summaries = {(d, str(e.get("key"))): str(e.get("summary") or "") for d, es in self.days.items() for e in es}
+        summaries = self._summaries()
         return [
             HistoryEntry(e.date, (today - date.fromisoformat(e.date)).days, e.source, e.headline,
                          summaries.get((e.date, e.key)) or e.headline, e.url, e.key)
             for e in thread.timeline
         ]
 
-    def badges(self, items: list[BriefingItem]) -> dict[str, ThreadBadge]:
+    def badges(
+        self, items: Sequence[BriefingItem], podcasts: Sequence[PodcastItem] = ()
+    ) -> dict[str, ThreadBadge]:
         """Anzeige „Teil von …“ nur für Stränge mit mindestens zwei Meldungen."""
         result: dict[str, ThreadBadge] = {}
-        for thread_id in {i.thread_id for i in items if i.thread_id}:
+        tids = {i.thread_id for i in items if i.thread_id} | {p.thread_id for p in podcasts if p.thread_id}
+        for thread_id in tids:
             thread = self.threads.get(thread_id)
             if thread and len(thread.timeline) >= 2:
                 result[thread_id] = ThreadBadge(thread.title, date.fromisoformat(thread.first_seen), len(thread.timeline))
