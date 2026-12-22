@@ -1,11 +1,59 @@
 {
  "version": 1,
  "shadow": {
+  "https://aclanthology.org/papers/index.xml": {
+   "days": {
+    "2026-12-22": {
+     "articles": 7,
+     "hits": 0
+    }
+   },
+   "seen": {
+    "021b2310e41287fc": "2026-12-22",
+    "47a0842f074e7676": "2026-12-22",
+    "507c13f39c3678b1": "2026-12-22",
+    "54abcfdacd90a678": "2026-12-22",
+    "a14b14f8128c7e44": "2026-12-22",
+    "cc1ca825081b7250": "2026-12-22",
+    "f42624c40f1b5ff8": "2026-12-22"
+   }
+  },
+  "https://support.claude.com/feed.xml": {
+   "days": {
+    "2026-12-22": {
+     "articles": 6,
+     "hits": 0
+    }
+   },
+   "seen": {
+    "217ae75c2f1fd6a5": "2026-12-22",
+    "277abfb6723ceec4": "2026-12-22",
+    "46c922da47117f36": "2026-12-22",
+    "5399f0c3ad8a01cc": "2026-12-22",
+    "6dc84f1bdef3abd7": "2026-12-22",
+    "9076d2b69634c127": "2026-12-22"
+   }
+  },
+  "https://www.nature.com/nenergy.rss": {
+   "days": {
+    "2026-12-22": {
+     "articles": 1,
+     "hits": 0
+    }
+   },
+   "seen": {
+    "3d8b1633f6a0a06f": "2026-12-22"
+   }
+  },
   "https://www.theguardian.com/us/rss": {
    "days": {
     "2026-12-21": {
      "articles": 40,
      "hits": 2
+    },
+    "2026-12-22": {
+     "articles": 6,
+     "hits": 1
     }
    },
    "seen": {
@@ -48,14 +96,20 @@
     "e972473c863aa9e2": "2026-12-21",
     "efa2cc2c32df363f": "2026-12-21",
     "f291ec6202afa64c": "2026-12-21",
-    "fd5711d28d11fbd1": "2026-12-21"
+    "fd5711d28d11fbd1": "2026-12-21",
+    "828f89d996a84c4a": "2026-12-22",
+    "882cc1f724b6f5e4": "2026-12-22",
+    "b1762fb251c08feb": "2026-12-22",
+    "bca58b4581db211b": "2026-12-22",
+    "bfb93500adc7f247": "2026-12-22",
+    "d4f40948c6a7274d": "2026-12-22"
    }
   }
  },
  "feeds": {
   "https://arstechnica.com/ai/feed/": {
    "first_seen": "2026-12-16",
-   "last_hit": "2026-12-19"
+   "last_hit": "2026-12-22"
   },
   "https://blogs.nvidia.com/feed/": {
    "first_seen": "2026-12-16",
@@ -75,7 +129,7 @@
   },
   "https://latent.space/feed": {
    "first_seen": "2026-12-16",
-   "last_hit": "2026-12-20"
+   "last_hit": "2026-12-22"
   },
   "https://mistral.ai/news/rss": {
    "first_seen": "2026-12-16",
@@ -87,11 +141,11 @@
   },
   "https://openai.com/news/rss.xml": {
    "first_seen": "2026-12-16",
-   "last_hit": "2026-12-19"
+   "last_hit": "2026-12-22"
   },
   "https://rss.golem.de/rss.php?feed=ATOM1.0": {
    "first_seen": "2026-12-16",
-   "last_hit": "2026-12-21"
+   "last_hit": "2026-12-22"
   },
   "https://simonwillison.net/atom/everything/": {
    "first_seen": "2026-12-16",
@@ -103,11 +157,11 @@
   },
   "https://t3n.de/tag/kuenstliche-intelligenz/rss.xml": {
    "first_seen": "2026-12-16",
-   "last_hit": "2026-12-21"
+   "last_hit": "2026-12-22"
   },
   "https://techcrunch.com/category/artificial-intelligence/feed/": {
    "first_seen": "2026-12-16",
-   "last_hit": "2026-12-21"
+   "last_hit": "2026-12-22"
   },
   "https://techcrunch.com/category/transportation/feed/": {
    "first_seen": "2026-12-16",
@@ -115,15 +169,15 @@
   },
   "https://the-decoder.de/feed/": {
    "first_seen": "2026-12-16",
-   "last_hit": "2026-12-21"
+   "last_hit": "2026-12-22"
   },
   "https://www.anthropic.com/news": {
    "first_seen": "2026-12-16",
-   "last_hit": "2026-12-19"
+   "last_hit": "2026-12-22"
   },
   "https://www.heise.de/thema/Kuenstliche-Intelligenz.xml": {
    "first_seen": "2026-12-16",
-   "last_hit": "2026-12-21"
+   "last_hit": "2026-12-22"
   },
   "https://www.microsoft.com/en-us/research/feed/": {
    "first_seen": "2026-12-16",
@@ -131,19 +185,19 @@
   },
   "https://www.technologyreview.com/topic/artificial-intelligence/feed": {
    "first_seen": "2026-12-16",
-   "last_hit": "2026-12-17"
+   "last_hit": "2026-12-22"
   },
   "https://www.theverge.com/rss/ai-artificial-intelligence/index.xml": {
    "first_seen": "2026-12-16",
-   "last_hit": "2026-12-21"
+   "last_hit": "2026-12-22"
   },
   "https://www.wired.com/feed/tag/ai/latest/rss": {
    "first_seen": "2026-12-16",
-   "last_hit": "2026-12-19"
+   "last_hit": "2026-12-22"
   },
   "https://www.zdnet.com/topic/artificial-intelligence/rss.xml": {
    "first_seen": "2026-12-16",
-   "last_hit": "2026-12-17"
+   "last_hit": "2026-12-22"
   }
  }
 }
