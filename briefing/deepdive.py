@@ -18,8 +18,8 @@ from typing import Any
 
 from .archive import ArchiveStore, HistoryEntry, slugify
 from .audio import (
-    FULLTEXT_RULE, SAMPLE_RATE, AudioEpisode, Turn, _script_schema, count_words, encode_mp3, length_line,
-    parse_script, required_words, synthesize, write_long_enough,
+    FULLTEXT_RULE, SAMPLE_RATE, AudioEpisode, Turn, _script_schema, assign_timestamps, count_words, encode_mp3,
+    length_line, parse_script, required_words, synthesize, write_long_enough,
 )
 from .config import Config
 from .config import Deepdive as DeepdiveConfig
@@ -320,7 +320,8 @@ def make_deepdive(
     seconds = round(len(pcm) / 2 / SAMPLE_RATE)
     data = encode_mp3(pcm, cfg.audio.bitrate_kbps)
     episode = AudioEpisode(
-        f"deepdive-{version}-{plan.thread_id}.mp3", title, seconds, tuple(turns), data, "deepdive", plan.thread_id,
+        f"deepdive-{version}-{plan.thread_id}.mp3", title, seconds, assign_timestamps(turns, seconds), data, "deepdive",
+        plan.thread_id,
         script_words=count_words(turns), target_words=deepdive_words(cfg, plan)[1], length_retries=retries,
     )
     log.info("Deep Dive %s: %s, %.1f MB", plan.thread_id, length_line(episode, cfg.audio.words_per_minute),
@@ -337,7 +338,7 @@ def mock_deepdive(plan: DeepDivePlan, cfg: Config, version: str) -> AudioEpisode
     turns.append(Turn(first, "That's it for this deep dive."))
     data = encode_mp3(b"\x00\x00" * SAMPLE_RATE * 3, cfg.audio.bitrate_kbps)
     episode = AudioEpisode(
-        f"deepdive-{version}-{plan.thread_id}.mp3", f"Dry run: {plan.story}", 3, tuple(turns), data,
+        f"deepdive-{version}-{plan.thread_id}.mp3", f"Dry run: {plan.story}", 3, assign_timestamps(turns, 3), data,
         "deepdive", plan.thread_id, script_words=count_words(turns), target_words=deepdive_words(cfg, plan)[1],
     )
     log.info("Deep Dive %s (Dry-Run): %s", plan.thread_id, length_line(episode, cfg.audio.words_per_minute))

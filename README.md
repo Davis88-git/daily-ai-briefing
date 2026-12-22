@@ -45,7 +45,7 @@ Wöchentlich, getrennt: scout-sources.yml sucht neue Quellen und schlägt bewäh
 |---|---|
 | `config.yaml` | Feeds, Interessen, Ausschlüsse, Kategorien, Mindest-Score, Sprache, Modelle, Limits, Quellen-Scout |
 | `briefing/` | Python-Paket (`python -m briefing`): `feeds.py` (ETL inkl. HTML-Listing-Adapter), `podcasts.py` (Podcast-Transkripte), `seen.py` (Dedupe), `archive.py` (Gedächtnis/Themenstränge), `llm.py` (Gemini), `audio.py` (Hörfassung), `deepdive.py` (Deep Dive: Auswahl, Skript, Vertonung), `episodes.py` (Episodenarchiv), `podcast_feed.py` (RSS), `render.py` (HTML), `pages.py` (Archiv-, Themen-, Wochen- und Statusseiten, Suchindex), `weekly.py` (Wochenrückblick), `quality.py` (Volltext-Auszüge, Primärquelle), `metrics.py` (Betriebskennzahlen), `guard.py` (Wächter gegen Doppelläufe), `scout.py` (Quellen-Scout, `python -m briefing.scout`) |
-| `templates/` | Jinja2-Templates (Hauptseite, `page.html.j2` als Basis der Zusatzseiten), CSS und Scripts (Update-Check, Suche, Feedback; werden inline eingebettet, CSP per Hash) |
+| `templates/` | Jinja2-Templates (Hauptseite, `page.html.j2` als Basis der Zusatzseiten), CSS und Scripts (Update-Check und Player, Lese-UX `ui.js`, Suche, Feedback; werden inline eingebettet, CSP per Hash) |
 | `static/` | App-Icons (SVG + PNG), erzeugt mit `tools/make_icons.py` |
 | `data/seen.json` | Bereits verarbeitete Artikel; wird nach jedem erfolgreichen Lauf committet |
 | `data/archive.json` | Gedächtnis: Meldungen der Seite je Tag und Themenstränge mit Timeline; wird wie `seen.json` committet |
@@ -196,7 +196,11 @@ Alles Fachliche steht in `config.yaml` und wird beim Laden validiert (Tippfehler
   (60), Größenlimit `max_total_mb` (300; älteste zuerst; Pages erlaubt max. 1 GB). Bei ~3–4 MB Briefing + ~5–7 MB
   Deep Dive je Tag greift meist das Größenlimit (~30–60 Tage). `dist/podcast.xml` (RSS 2.0 + iTunes-Tags,
   `podcast:transcript`) enthält Briefing, Deep Dives („Deep Dive: …“) und ggf. Wochenrückblicke, Enclosures mit absoluter URL aus
-  `site.base_url` bzw. der Pages-URL. Je lokalem Tag eine Briefing-Folge: Eine neu vertonte Folge eines weiteren
+  `site.base_url` bzw. der Pages-URL. **Shownotes:** Je Folge speichert `episodes.json` bis zu 25 Quellenlinks
+  (`links`: Meldungen und Podcast-Folgen des Briefings, Meldungen und Timeline des Deep Dives, Links der
+  Wochenthemen; nur `http(s)`), im Feed als `content:encoded` (Beschreibung + Linkliste). `<link>` je Folge zeigt
+  auf die Themenseite (Deep Dive) bzw. die Archivseite des Tages (Briefing), sofern erzeugt, sonst auf die Startseite.
+  Je lokalem Tag eine Briefing-Folge: Eine neu vertonte Folge eines weiteren
   Laufs ersetzt die des Tages im Index; der Workflow löscht das alte Asset, weil es nicht mehr im Index steht
   (andere Tage bleiben unberührt). Abschalten: `episodes.enabled: false` (nur die heutige MP3, kein Feed).
 
@@ -431,6 +435,25 @@ Die App öffnet im Vollbild. Beim Öffnen oder Zurückkehren prüft ein kleines 
 einmalig neu, wenn ein neuerer Stand veröffentlicht wurde (umgeht den 10-Minuten-Cache von GitHub Pages).
 Links öffnen im In-App-Browser; „Fertig“ führt zurück zum Briefing.
 
+**Lesen & Hören (ohne Request, alles im Browser):**
+
+- **⚡ In 30 Sekunden:** Ab 6 Karten stehen oben bis zu 3 Top-Meldungen (Score ≥ 8 bevorzugt, je Strang höchstens
+  eine) mit Quelle, Kategorie, erstem Satz der Zusammenfassung und Sprunglink zur Karte (`#item-<id>`).
+- **Filter-Chips:** ★ Top, 🆕 Neu und 🔖 Gemerkt vor den Kategorien; erneutes Tippen schaltet den Filter ab, leere
+  Kategorien werden ausgeblendet, ohne Treffer erscheint ein Hinweis.
+- **Neu seit letztem Besuch:** Beim ersten Öffnen eines Tages gilt alles als gesehen; kommen bei einem weiteren
+  Lauf am selben Tag Meldungen hinzu, tragen sie beim nächsten Besuch das Badge „Neu“ (Chip 🆕 mit Anzahl).
+  Gesehen wird beim Verlassen der Seite bzw. per „Als gelesen markieren“ gespeichert (`briefing-seen-ui`).
+- **Merken:** 🔖 auf jeder Karte (unabhängig von `feedback`), höchstens 200 Einträge (`briefing-saved`, älteste
+  fallen weg). Der Filter 🔖 zeigt gemerkte Karten des Tages und darunter Gemerktes früherer Tage (nur `http(s)`-Links).
+- **Karten:** Die ganze Karte öffnet den Artikel, Text in der Zusammenfassung bleibt markier- und kopierbar (kein
+  Klick, solange Text markiert ist).
+- **Player:** Hörposition je Folge (höchstens 10, `briefing-audio-pos`) und Tempo 1×–2× (`briefing-audio-rate`)
+  bleiben erhalten; Zeitmarken im Transkript springen an die Stelle (geschätzt anteilig an der Textlänge, auch im
+  `.txt`-Transkript als `[MM:SS]`). Sperrbildschirm: ±15 s, Vor/Zurück springt zur nächsten/vorigen Zeitmarke.
+- **Vortag:** Kopfnavigation „← Vortag“ auf die letzte Archivseite vor heute; Archivtage haben oben und unten
+  einen Blätter-Link.
+
 ## Podcast abonnieren
 
 Unter den Playern steht „Podcast abonnieren“ mit der Feed-URL
@@ -491,7 +514,9 @@ Deep Dives (mit `weekly.audio: true` auch Wochenrückblicke); er ist mit `itunes
 - **Feedback & localStorage:** 👍/👎 liegen ausschließlich im Browser des Lesers (`localStorage`, Schlüssel
   `briefing-feedback`: Artikel-ID, Bewertung, Titel, Quelle, Kategorie, Datum). Die Seite überträgt nichts; Export und
   Issue-Link wirken erst nach Klick, das Issue ist öffentlich (öffentliches Repo) und wird erst auf GitHub abgeschickt.
-  „Löschen“ bzw. Browserdaten löschen entfernt alles. Keine Cookies, kein Tracking.
+  „Löschen“ bzw. Browserdaten löschen entfernt alles. Keine Cookies, kein Tracking. Ebenso nur lokal:
+  `briefing-seen-ui` (gesehene Artikel-IDs des Tages), `briefing-saved` (Lesezeichen), `briefing-audio-pos` und
+  `briefing-audio-rate` (Hörposition, Tempo).
 - **Volltext-Abruf:** nur für die Top-N Meldungen (`quality.fulltext_top_n`) und für die Quellen des Deep Dives
   (`deepdive.fulltext_max_articles`), über den SSRF-geschützten Abruf (wie beim Quellen-Scout) mit Größenlimit; der
   Auszug geht als markierte Daten in den ohnehin stattfindenden

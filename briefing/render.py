@@ -3,6 +3,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
+import re
 import shutil
 from collections.abc import Sequence
 from dataclasses import dataclass, field
@@ -15,7 +16,7 @@ from markupsafe import Markup
 
 from .audio import AudioEpisode
 from .config import Config
-from .episodes import EPISODE_FILE
+from .episodes import EPISODE_FILE, time_label
 from .feeds import Article, normalize_url
 from .llm import Assessment, EpisodeDigest
 from .podcasts import Episode
@@ -59,6 +60,19 @@ UI = {
         "feedback_export": "Feedback exportieren",
         "feedback_issue": "Als GitHub-Issue vorbereiten",
         "feedback_clear": "Löschen",
+        "tldr": "⚡ In 30 Sekunden",
+        "filters": "Filter",
+        "filter_top": "★ Top",
+        "filter_unread": "🆕 Neu",
+        "filter_saved": "🔖 Gemerkt",
+        "filter_empty": "Keine passenden Meldungen.",
+        "mark_read": "✓ Als gelesen markieren",
+        "new_badge": "Neu",
+        "save": "Merken",
+        "unsave": "Nicht mehr merken",
+        "saved_archive": "🔖 Gemerkt an früheren Tagen",
+        "speed": "Wiedergabegeschwindigkeit",
+        "seek": "Springe zu {time}",
     },
     "en": {
         "weekdays": ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"),
@@ -96,6 +110,19 @@ UI = {
         "feedback_export": "Export feedback",
         "feedback_issue": "Prepare GitHub issue",
         "feedback_clear": "Clear",
+        "tldr": "⚡ In 30 seconds",
+        "filters": "Filters",
+        "filter_top": "★ Top",
+        "filter_unread": "🆕 New",
+        "filter_saved": "🔖 Saved",
+        "filter_empty": "No matching stories.",
+        "mark_read": "✓ Mark as read",
+        "new_badge": "New",
+        "save": "Save",
+        "unsave": "Remove from saved",
+        "saved_archive": "🔖 Saved on earlier days",
+        "speed": "Playback speed",
+        "seek": "Jump to {time}",
     },
 }
 
@@ -324,6 +351,8 @@ def version_for(generated_at: datetime) -> str:
 def _audio_view(audio: AudioEpisode, lang: str, audio_lang: str) -> dict:
     minutes = max(1, round(audio.seconds / 60))
     heads = {"deepdive": "🔎 " + UI[lang]["deepdive"], "weekly": "🗓 " + UI[lang]["weekly"]}
+    # Zeitmarken nur, wenn die Folge welche trägt (ältere Transkripte haben keine).
+    timed = any(t.start_seconds > 0 for t in audio.turns)
     return {
         "kind": audio.kind,
         "head": heads.get(audio.kind, "▶ " + UI[lang]["listen"]),
@@ -331,8 +360,46 @@ def _audio_view(audio: AudioEpisode, lang: str, audio_lang: str) -> dict:
         "title": audio.title,
         "duration": UI[lang]["minutes"].format(n=minutes),
         "note": UI[lang]["listen_note"].format(language=UI[lang]["language_names"][audio_lang]),
-        "turns": [{"speaker": t.speaker, "text": t.text} for t in audio.turns],
+        "timed": timed,
+        "turns": [{"speaker": t.speaker, "text": t.text, "start": max(0, t.start_seconds),
+                   "time_label": time_label(t.start_seconds)} for t in audio.turns],
     }
+
+
+MIN_CARDS_FOR_HIGHLIGHTS = 6
+MAX_HIGHLIGHTS = 3
+HIGHLIGHT_SCORE = 8
+_SENTENCE_END = re.compile(r"(?<=[.!?…])\s+")
+
+
+def first_sentence(text: str, limit: int = 200) -> str:
+    text = " ".join(text.split())
+    sentence = _SENTENCE_END.split(text, maxsplit=1)[0] if text else ""
+    return sentence if len(sentence) <= limit else sentence[: limit - 1].rsplit(" ", 1)[0] + "…"
+
+
+def pick_highlights(leads: Sequence[BriefingItem]) -> list[BriefingItem]:
+    """Bis zu 3 Kartenköpfe: Score ≥ 8 bevorzugt, sonst nach Score; höchstens einer je Strang."""
+    if len(leads) < MIN_CARDS_FOR_HIGHLIGHTS:
+        return []
+    ranked = sorted((i for i in leads if i.key), key=lambda i: (i.score >= HIGHLIGHT_SCORE, i.score, i.published),
+                    reverse=True)
+    picked: list[BriefingItem] = []
+    threads: set[str] = set()
+    for item in ranked:
+        if item.thread_id and item.thread_id in threads:
+            continue
+        if item.thread_id:
+            threads.add(item.thread_id)
+        picked.append(item)
+        if len(picked) == MAX_HIGHLIGHTS:
+            break
+    return picked
+
+
+def _highlight_view(item: BriefingItem) -> dict:
+    return {"title": item.title, "key": item.key, "href": f"#item-{item.key}", "source": item.source,
+            "category": item.category, "lead": first_sentence(item.summary)}
 
 
 def _manifest(cfg: Config) -> dict:
@@ -418,11 +485,13 @@ def render_site(
 
     cards = cluster_items(items) if cfg.cluster.enabled else [[i] for i in items]
     groups = []
+    leads: list[BriefingItem] = []
     for index, name in enumerate(cfg.categories, start=1):
         members = [c for c in cards if c[0].category == name]
         if members:
             entries = []
             for lead, *others in members:
+                leads.append(lead)
                 entry = view(lead)
                 if others:
                     entry["others"] = [view(o) for o in others]
@@ -449,6 +518,8 @@ def render_site(
         stamp=_stamp(local_now, lang),
         items_line=items_line,
         groups=groups,
+        highlights=[_highlight_view(i) for i in pick_highlights(leads)],
+        top_count=sum(1 for g in groups for e in g["entries"] if e["top"]),
         podcasts=[_podcast_view(p, tz, lang) for p in podcasts],
         players=[_audio_view(a, lang, cfg.audio.language) for a in episodes],
         feed_url=feed_url,

@@ -1,5 +1,6 @@
 {% set css %}{% include "style.css" %}{% endset %}
-{% set js %}{% include "update-check.js" %}{% endset %}
+{# update-check.js und ui.js teilen sich ein Inline-Script (ein CSP-Hash). #}
+{% set js %}{% include "update-check.js" %}{% include "ui.js" %}{% endset %}
 {% set fb_js %}{% if feedback %}{% include "feedback.js" %}{% endif %}{% endset %}
 <!doctype html>
 <html lang="{{ lang }}">
@@ -48,14 +49,14 @@
 <div class="wrap">
 {% for audio in players %}
 <section class="listen{% if audio.kind != 'briefing' %} deepdive{% endif %}" aria-label="{{ audio.head }}">
-  <p class="listen-head"><strong>{{ audio.head }}</strong> · {{ audio.duration }}</p>
+  <p class="listen-head"><strong>{{ audio.head }}</strong> · {{ audio.duration }} <button type="button" class="speed-btn" data-speed aria-label="{{ ui.speed }}" title="{{ ui.speed }}">1×</button></p>
   <p class="listen-title">{{ audio.title }}</p>
   <audio controls preload="metadata" src="{{ audio.src }}" data-title="{{ audio.title }}"></audio>
   <p class="listen-note">{{ audio.note }}</p>
   <details class="transcript">
     <summary>{{ ui.transcript }}</summary>
 {% for turn in audio.turns %}
-    <p><strong>{{ turn.speaker }}:</strong> {{ turn.text }}</p>
+    <p>{% if audio.timed %}<button type="button" class="seek" data-seek="{{ turn.start }}" aria-label="{{ ui.seek|replace('{time}', turn.time_label) }}">{{ turn.time_label }}</button> {% endif %}<strong>{{ turn.speaker }}:</strong> {{ turn.text }}</p>
 {% endfor %}
   </details>
 </section>
@@ -65,9 +66,27 @@
 {% endif %}
 </div>
 {% endif %}
+{% if highlights %}
+<section class="tldr wrap" aria-label="{{ ui.tldr }}">
+  <h2>{{ ui.tldr }}</h2>
+  <ol>
+{% for h in highlights %}
+    <li><a href="#item-{{ h.key }}">{{ h.title }}</a> <span class="tldr-meta">{{ h.source }} · {{ h.category }}</span>{% if h.lead %} <span class="tldr-lead">{{ h.lead }}</span>{% endif %}</li>
+{% endfor %}
+  </ol>
+</section>
+{% endif %}
 {% if groups or podcasts %}
 <nav class="chips" aria-label="{{ ui.categories }}">
   <div class="wrap chip-row">
+{% if groups %}
+    <button type="button" class="chip chip-filter" data-filter="top" aria-pressed="false">{{ ui.filter_top }} <span>{{ top_count }}</span></button>
+    <button type="button" class="chip chip-filter" data-filter="unread" aria-pressed="false" hidden>{{ ui.filter_unread }} <span id="unread-count">0</span></button>
+{% endif %}
+    <button type="button" class="chip chip-filter" data-filter="saved" aria-pressed="false">{{ ui.filter_saved }} <span id="saved-count">0</span></button>
+{% if groups %}
+    <button type="button" class="chip chip-action" id="mark-read" hidden>{{ ui.mark_read }}</button>
+{% endif %}
 {% for group in groups %}
     <a class="chip" href="#{{ group.anchor }}">{{ group.name }} <span>{{ group.count }}</span></a>
 {% endfor %}
@@ -78,15 +97,18 @@
 </nav>
 {% endif %}
 {% macro vote(item) %}
-      <p class="vote lift"><button type="button" data-vote="1" aria-pressed="false" aria-label="{{ ui.vote_up }}" title="{{ ui.vote_up }}">👍</button><button type="button" data-vote="-1" aria-pressed="false" aria-label="{{ ui.vote_down }}" title="{{ ui.vote_down }}">👎</button></p>
+      <p class="vote lift">{{ vote_buttons() }}</p>
 {% endmacro %}
+{% macro vote_buttons() %}<button type="button" data-vote="1" aria-pressed="false" aria-label="{{ ui.vote_up }}" title="{{ ui.vote_up }}">👍</button><button type="button" data-vote="-1" aria-pressed="false" aria-label="{{ ui.vote_down }}" title="{{ ui.vote_down }}">👎</button>{% endmacro %}
 {% macro fb_attrs(item) %}{% if feedback %} data-key="{{ item.key }}" data-title="{{ item.title }}" data-source="{{ item.source }}" data-category="{{ item.category }}" data-date="{{ today }}"{% endif %}{% endmacro %}
-<main class="wrap">
+{% macro card_attrs(item) %}{% if item.key %} id="item-{{ item.key }}" data-key="{{ item.key }}" data-title="{{ item.title }}" data-source="{{ item.source }}" data-category="{{ item.category }}" data-date="{{ today }}" data-url="{{ item.url }}"{% endif %} data-top="{{ '1' if item.top else '0' }}"{% endmacro %}
+<main class="wrap" id="main" data-today="{{ today }}" data-new-label="{{ ui.new_badge }}" data-saved-head="{{ ui.saved_archive }}" data-unsave-label="{{ ui.unsave }}">
+  <p class="empty" id="filter-empty" role="status" hidden>{{ ui.filter_empty }}</p>
 {% for group in groups %}
   <section class="category" id="{{ group.anchor }}">
     <h2>{{ group.name }}</h2>
 {% for item in group.entries %}
-    <article class="card"{{ fb_attrs(item) }}>
+    <article class="card"{{ card_attrs(item) }}>
       <h3><a href="{{ item.url }}" rel="noreferrer">{{ item.title }}</a></h3>
       <p class="byline">{{ item.source }} · <time datetime="{{ item.iso }}">{{ item.when }}</time>{% if item.top %} · <span class="badge">★ {{ ui.top }}</span>{% endif %}{% if item.primary %} · <span class="primary">{{ ui.primary }}</span>{% endif %}</p>
 {% if item.thread %}
@@ -116,7 +138,9 @@
         </ul>
       </div>
 {% endif %}
-{% if feedback %}{{ vote(item) }}{% endif %}
+{% if feedback or item.key %}
+      <p class="vote actions lift">{% if feedback %}{{ vote_buttons() }}{% endif %}{% if item.key %}<button type="button" class="save-btn" data-save="1" aria-pressed="false" aria-label="{{ ui.save }}" title="{{ ui.save }}">🔖</button>{% endif %}</p>
+{% endif %}
     </article>
 {% endfor %}
   </section>

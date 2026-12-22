@@ -4,14 +4,16 @@ from __future__ import annotations
 
 import logging
 import os
+import re
 import xml.etree.ElementTree as ET
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 from datetime import date, datetime
 from email.utils import format_datetime
+from html import escape
 from urllib.parse import quote
 
 from .config import Config, normalize_base_url
-from .episodes import EpisodeEntry
+from .episodes import EpisodeEntry, clean_links
 
 log = logging.getLogger(__name__)
 
@@ -19,9 +21,11 @@ FEED_FILE = "podcast.xml"
 ITUNES = "http://www.itunes.com/dtds/podcast-1.0.dtd"
 PODCAST = "https://podcastindex.org/namespace/1.0"
 ATOM = "http://www.w3.org/2005/Atom"
+CONTENT = "http://purl.org/rss/1.0/modules/content/"
 MONTHS_EN = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
+THREAD_ID = re.compile(r"^[a-z0-9][a-z0-9-]{0,79}$")
 
-for _prefix, _uri in (("itunes", ITUNES), ("podcast", PODCAST), ("atom", ATOM)):
+for _prefix, _uri in (("itunes", ITUNES), ("podcast", PODCAST), ("atom", ATOM), ("content", CONTENT)):
     ET.register_namespace(_prefix, _uri)
 
 
@@ -62,7 +66,37 @@ def _published(entry: EpisodeEntry) -> datetime:
     return datetime.fromisoformat(entry.published.replace("Z", "+00:00"))
 
 
-def build_feed(cfg: Config, entries: Sequence[EpisodeEntry], base_url: str, now: datetime) -> bytes:
+def item_link(
+    entry: EpisodeEntry, cfg: Config, base_url: str, *,
+    topics: Collection[str] | None = None, days: Collection[str] | None = None,
+) -> str:
+    """Themenseite (Deep Dive) bzw. Archivtag (Briefing), sonst die Startseite.
+
+    topics/days: tatsächlich erzeugte Themen- bzw. Tagesseiten; None = nicht prüfen.
+    """
+    tid = entry.thread_id or ""
+    if entry.kind == "deepdive" and THREAD_ID.match(tid) and (topics is None or tid in topics):
+        return base_url + f"thema/{tid}.html"
+    if entry.kind == "briefing" and cfg.pages.enabled and (days is None or entry.date in days):
+        return base_url + f"archiv/{entry.date}.html"
+    return base_url
+
+
+def shownotes_html(description: str, links: Sequence[dict[str, str]]) -> str:
+    """Beschreibung plus Quellenliste als HTML für content:encoded (alle Texte escaped, nur http(s)-Links)."""
+    rows = [
+        f'<li><a href="{escape(link["url"])}">{escape(link["title"])}</a>'
+        + (f" ({escape(link['source'])})" if link.get("source") else "") + "</li>"
+        for link in clean_links(list(links))
+    ]
+    body = f"<p>{escape(description)}</p>" if description else ""
+    return body + (f"<ul>{''.join(rows)}</ul>" if rows else "")
+
+
+def build_feed(
+    cfg: Config, entries: Sequence[EpisodeEntry], base_url: str, now: datetime, *,
+    topics: Collection[str] | None = None, days: Collection[str] | None = None,
+) -> bytes:
     """RSS 2.0 mit iTunes- und Podcasting-2.0-Tags; ElementTree escaped alle Texte."""
     lang = cfg.audio.language
     rss = ET.Element("rss", {"version": "2.0"})
@@ -98,9 +132,12 @@ def build_feed(cfg: Config, entries: Sequence[EpisodeEntry], base_url: str, now:
     for entry in sorted(entries, key=lambda e: (_published(e), e.id), reverse=True):
         item = sub(channel, "item")
         title = item_title(entry, lang)
+        description = entry.description or entry.transcript or title
         sub(item, "title", title)
-        sub(item, "description", entry.description or entry.transcript or title)
-        sub(item, "link", base_url)
+        sub(item, "description", description)
+        if entry.links:
+            sub(item, f"{{{CONTENT}}}encoded", shownotes_html(description, entry.links))
+        sub(item, "link", item_link(entry, cfg, base_url, topics=topics, days=days))
         sub(item, "guid", entry.id, isPermaLink="false")
         sub(item, "pubDate", format_datetime(_published(entry), usegmt=True))
         sub(item, "enclosure", url=base_url + quote(entry.file), length=str(entry.bytes), type="audio/mpeg")

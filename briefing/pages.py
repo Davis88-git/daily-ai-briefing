@@ -39,6 +39,7 @@ TOPIC_FILE = re.compile(r"^[a-z0-9][a-z0-9-]{0,79}\.html$")
 PAGE_UI = {
     "de": {
         "back": "← Aktuelles Briefing",
+        "prev_day": "← Vortag ({label})",
         "archive": "🗂 Archiv & Suche",
         "archive_title": "Archiv",
         "search": "Suche im Archiv",
@@ -80,6 +81,7 @@ PAGE_UI = {
     },
     "en": {
         "back": "← Current briefing",
+        "prev_day": "← Previous ({label})",
         "archive": "🗂 Archive & search",
         "archive_title": "Archive",
         "search": "Search the archive",
@@ -159,9 +161,16 @@ def issue_url(cfg: Config) -> str | None:
     return f"https://github.com/{repo}/issues/new"
 
 
-def nav_links(cfg: Config, *, archive: bool, week: str | None, status: bool, root: str = "") -> list[dict[str, str]]:
+def nav_links(
+    cfg: Config, *, archive: bool, week: str | None, status: bool, root: str = "", prev_day: str | None = None,
+) -> list[dict[str, str]]:
     ui = PAGE_UI[cfg.language]
     links = []
+    if archive and prev_day and DAY_FILE.match(f"{prev_day}.html"):
+        day = date.fromisoformat(prev_day)
+        label = (f"{day:%d.%m.}" if cfg.language == "de"
+                 else f"{UI['en']['months'][day.month - 1][:3]} {day.day}")
+        links.append({"href": f"{root}{ARCHIVE_DIR}/{prev_day}.html", "label": ui["prev_day"].format(label=label)})
     if archive:
         links.append({"href": f"{root}{ARCHIVE_DIR}/index.html", "label": ui["archive"]})
     if week:

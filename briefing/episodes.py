@@ -14,6 +14,7 @@ from dataclasses import asdict, dataclass, field
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING
+from urllib.parse import urlsplit
 
 if TYPE_CHECKING:
     from .audio import AudioEpisode, Turn
@@ -39,23 +40,68 @@ class EpisodeEntry:
     transcript: str = ""
     transcript_file: str = ""
     thread_id: str | None = None
+    # Kuratierte Quellen für Shownotes ({"title", "url", "source"}, nur http(s)).
+    links: list[dict[str, str]] = field(default_factory=list)
 
     def files(self) -> list[str]:
         return [f for f in (self.file, self.transcript_file) if f]
 
 
+MAX_LINKS = 25
+_TIMESTAMP = re.compile(r"^\[(\d{1,3}):([0-5]\d)\]\s+")
+
+
+def safe_link_url(value: object) -> str:
+    url = str(value or "").strip()
+    parts = urlsplit(url)
+    return url if parts.scheme in ("http", "https") and parts.netloc else ""
+
+
+def clean_links(raw: object, limit: int = MAX_LINKS) -> list[dict[str, str]]:
+    """Nur Einträge mit http(s)-URL, ohne Dubletten, höchstens limit."""
+    links: list[dict[str, str]] = []
+    seen: set[str] = set()
+    for link in raw if isinstance(raw, list) else []:
+        if not isinstance(link, dict) or not (url := safe_link_url(link.get("url"))) or url in seen:
+            continue
+        seen.add(url)
+        links.append({"title": " ".join(str(link.get("title") or url).split())[:300], "url": url,
+                      "source": " ".join(str(link.get("source") or "").split())[:120]})
+        if len(links) >= limit:
+            break
+    return links
+
+
+def time_label(seconds: int) -> str:
+    seconds = max(0, int(seconds))
+    return f"{seconds // 60:02d}:{seconds % 60:02d}"
+
+
 def transcript_text(turns: tuple[Turn, ...] | list[Turn]) -> str:
+    """„Sprecher: Text“ je Absatz; mit Zeitmarken („[MM:SS] Sprecher: Text“), sobald die Folge welche trägt."""
+    if any(getattr(t, "start_seconds", 0) > 0 for t in turns):
+        return "\n\n".join(f"[{time_label(t.start_seconds)}] {t.speaker}: {t.text}" for t in turns) + "\n"
     return "\n\n".join(f"{t.speaker}: {t.text}" for t in turns) + "\n"
+
+
+def transcript_timed_turns(text: str) -> list[tuple[str, str, int]]:
+    """Umkehrung von transcript_text: (Sprecher, Text, Beginn in Sekunden); ohne Zeitmarke ist der Beginn 0."""
+    turns = []
+    for block in text.split("\n\n"):
+        block = block.strip()
+        start = 0
+        if match := _TIMESTAMP.match(block):
+            start = int(match.group(1)) * 60 + int(match.group(2))
+            block = block[match.end():]
+        speaker, sep, said = block.partition(": ")
+        if sep and speaker and said.strip():
+            turns.append((speaker, " ".join(said.split()), start))
+    return turns
 
 
 def transcript_turns(text: str) -> list[tuple[str, str]]:
     """Umkehrung von transcript_text: (Sprecher, Text) je Absatz; Absätze ohne „Name: “ werden übersprungen."""
-    turns = []
-    for block in text.split("\n\n"):
-        speaker, sep, said = block.strip().partition(": ")
-        if sep and speaker and said.strip():
-            turns.append((speaker, " ".join(said.split())))
-    return turns
+    return [(speaker, said) for speaker, said, _ in transcript_timed_turns(text)]
 
 
 def _short(text: str, limit: int) -> str:
@@ -63,7 +109,10 @@ def _short(text: str, limit: int) -> str:
     return text if len(text) <= limit else text[: limit - 1].rsplit(" ", 1)[0] + "…"
 
 
-def entry_for(audio: AudioEpisode, day: date, published: datetime, description: str) -> EpisodeEntry:
+def entry_for(
+    audio: AudioEpisode, day: date, published: datetime, description: str,
+    links: list[dict[str, str]] | None = None,
+) -> EpisodeEntry:
     stem = audio.filename.removesuffix(".mp3")
     spoken = " ".join(t.text for t in audio.turns)
     return EpisodeEntry(
@@ -79,6 +128,7 @@ def entry_for(audio: AudioEpisode, day: date, published: datetime, description: 
         transcript=_short(spoken, MAX_TRANSCRIPT_CHARS),
         transcript_file=f"{stem}.txt",
         thread_id=audio.thread_id,
+        links=clean_links(links or []),
     )
 
 
@@ -96,6 +146,7 @@ def _entry(raw: dict) -> EpisodeEntry:
         description=str(raw.get("description") or ""), transcript=str(raw.get("transcript") or ""),
         transcript_file=str(raw.get("transcript_file") or ""),
         thread_id=str(raw["thread_id"]) if raw.get("thread_id") else None,
+        links=clean_links(raw.get("links")),
     )
     datetime.fromisoformat(entry.published.replace("Z", "+00:00"))
     if entry.kind not in KINDS:
