@@ -221,6 +221,12 @@ class ChunkCarryoverTests(unittest.TestCase):
         self.assertIn('"id": "shared-story"', prompts[1])
         self.assertIn('"status": "First sentence."', prompts[1])
 
+    def test_make_client_disables_hidden_sdk_retries(self):
+        from briefing.llm import make_client
+        with patch.dict("os.environ", {"GEMINI_API_KEY": "dummy-key"}):
+            client = make_client(make_config())
+        self.assertEqual(client.interactions.sdk_configuration.retry_config.max_retries, 0)
+
 
 if __name__ == "__main__":
     unittest.main()

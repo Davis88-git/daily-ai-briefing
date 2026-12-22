@@ -445,7 +445,7 @@ def _status(exc: Exception) -> int | None:
     return getattr(exc, "status_code", None) or getattr(exc, "code", None)
 
 
-def _tts_request(client: Any, model: str, chunk: list[Turn], cfg: Config) -> bytes:
+def _tts_request(client: Any, model: str, chunk: list[Turn], cfg: Config, *, timeout: float | None = None) -> bytes:
     styles = {h.name: h.style for h in cfg.audio.hosts}
     content = [
         {
@@ -457,12 +457,13 @@ def _tts_request(client: Any, model: str, chunk: list[Turn], cfg: Config) -> byt
         }
         for turn in chunk
     ]
+    effective_timeout = cfg.audio.request_timeout_seconds if timeout is None else min(cfg.audio.request_timeout_seconds, max(5, round(timeout)))
     interaction = client.interactions.create(
         model=model,
         input=[{"type": "user_input", "content": content}],
         response_format={"type": "audio", "mime_type": "audio/l16", "sample_rate": SAMPLE_RATE},
         generation_config={"speech_config": {"speakers": [{"speaker": h.name, "voice": h.voice} for h in cfg.audio.hosts]}},
-        timeout=cfg.audio.request_timeout_seconds,
+        timeout=effective_timeout,
     )
     pcm = extract_audio(interaction)
     if pcm[:4] == b"RIFF":  # falls doch WAV geliefert wird: Header entfernen
@@ -511,7 +512,7 @@ def synthesize(
                 USAGE["tts"] += 1
                 started = clock()
                 try:
-                    pcm = _tts_request(client, model, chunk, cfg)
+                    pcm = _tts_request(client, model, chunk, cfg, timeout=deadline - started)
                     break
                 except Exception as exc:
                     status = _status(exc)

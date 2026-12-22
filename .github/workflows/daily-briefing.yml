@@ -92,6 +92,7 @@ jobs:
       # für die Kalenderwoche noch nicht in data/weekly.json steht (Doppelläufe lösen keinen zweiten Request aus).
       - name: Generate briefing
         env:
+          PYTHONUNBUFFERED: "1"
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           SITE_BASE_URL: ${{ needs.check.outputs.base_url }}
           WEEKLY_NOW: ${{ inputs.weekly }}
