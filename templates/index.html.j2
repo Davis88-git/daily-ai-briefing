@@ -61,7 +61,7 @@
   <p class="listen-head"><strong>{{ audio.head }}</strong> · {{ audio.duration }} <button type="button" class="speed-btn" data-speed aria-label="{{ ui.speed }}" title="{{ ui.speed }}">1×</button></p>
   <p class="listen-title">{{ audio.title }}</p>
   <audio controls preload="metadata" src="{{ audio.src }}" data-title="{{ audio.title }}"></audio>
-  <p class="listen-note">{{ audio.note }}{% if audio.kind == 'briefing' %} <button type="button" class="offline-btn" data-offline-src="{{ audio.src }}" data-offline-ready="{{ ui.offline_ready }}" data-offline-error="{{ ui.offline_error }}" hidden>{{ ui.offline_save }}</button>{% endif %}</p>
+  <p class="listen-note">{{ audio.note }} <button type="button" class="offline-btn" data-offline-src="{{ audio.src }}" data-offline-ready="{{ ui.offline_ready }}" data-offline-error="{{ ui.offline_error }}" hidden>{{ ui.offline_save }}</button></p>
   <details class="transcript">
     <summary>{{ ui.transcript }}</summary>
 {% for turn in audio.turns %}

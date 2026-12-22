@@ -126,7 +126,7 @@
   });
   applyRate();
 
-  document.addEventListener("click", function (event) {
+  if (document.addEventListener) document.addEventListener("click", function (event) {
     var target = event.target && event.target.closest ? event.target : null;
     if (!target) return;
     var speed = target.closest("[data-speed]");

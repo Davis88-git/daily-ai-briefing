@@ -136,11 +136,15 @@ Alles Fachliche steht in `config.yaml` und wird beim Laden validiert (Tippfehler
   Details in den Kommentaren in `config.yaml`).
 - **Zeitfenster:** `filter.lookback_hours` (48) – dank `seen.json` erscheint nichts doppelt; nach einem
   ausgefallenen Tag werden verpasste Artikel nachgeholt.
-- **Podcasts:** Abschnitt `podcasts` – nur Feeds, die Transkripte per `<podcast:transcript>` mitliefern
-  (heise KI-Update, Latent Space, Practical AI, Dwarkesh). Gemini fasst je Folge zusammen und zieht 3–5
-  Kernaussagen heraus (Rubrik „🎧 Aus Podcasts“). Titel, Link, Sendung, Datum und Dauer kommen aus dem Feed.
-  Scheitert dieser Schritt, erscheinen die Artikel trotzdem; die Folgen werden beim nächsten Lauf nachgeholt.
-  Abschalten: `podcasts.enabled: false`. Ob ein Podcast Transkripte liefert: im Feed nach `podcast:transcript` suchen.
+- **Podcasts:** Abschnitt `podcasts` – Feeds mit `<podcast:transcript>` oder optional `inline_transcript: true`
+  (Volltext-Transkript in `content:encoded` bei vorhandenem Audio-Enclosure, z. B. Dwarkesh) sowie optionalem
+  `fallback_url` und `user_agent` je Feed. Gemini fasst je Folge zusammen, zieht 3–5 Kernaussagen heraus und ordnet
+  relevante Folgen bestehenden oder neuen Themensträngen zu (Rubrik „🎧 Aus Podcasts“). Titel, Link, Sendung, Datum
+  und Dauer kommen aus dem Feed. Scheitert dieser Schritt, erscheinen die Artikel trotzdem; die Folgen werden beim
+  nächsten Lauf nachgeholt. Abschalten: `podcasts.enabled: false`.
+- **Tags:** Optionale Liste `tags` in `config.yaml` (z. B. `Open Weights`, `Coding & Agents`, `Benchmark`, `Paper`,
+  `Automotive`, `EU AI Act`, `Security`, `On-Device`) – Gemini vergibt im bestehenden Bewertungs-Request bis zu zwei
+  passende Tags je Meldung; sie erscheinen auf den Karten und als klickbare Facettenfilter in der Archivsuche.
 - **Hörfassung:** Abschnitt `audio` – Gemini schreibt aus genau den Meldungen und Podcast-Kernaussagen der Seite
   einen Dialog für zwei Moderatoren (`hosts`, Stimmen aus der Gemini-TTS-Liste), `gemini-3.8-flash-tts` vertont
   ihn (Free Tier). Länge nach Themenlage: Ziel = 150 + `briefing.words_per_article` (90) × Meldungen + 150 ×
@@ -228,9 +232,8 @@ Alles Fachliche steht in `config.yaml` und wird beim Laden validiert (Tippfehler
   Strang-Stand ist deterministisch der erste Satz der neuesten Zusammenfassung. Die Hörfassung erhält für
   Stränge mit Vorgeschichte bis zu 3 frühere Meldungen (Datum, Tage zurück, Kernaussage) und stellt Rückbezüge
   her, ohne darüber hinaus etwas zu ergänzen. Auf der Seite: „Teil von: … · seit … · n Meldungen“ ab zwei
-  Meldungen je Strang. Bereinigung nach `retention_days`; Timeline je Strang höchstens `max_timeline_entries`.
-  Podcast-Folgen werden (noch) keinen Strängen zugeordnet. Fehler im Archiv sind nur Warnungen (Lauf ohne
-  Historie). Größe: ca. 15–30 KB je Tag (eine Zeile je Meldung bzw. Strang). **Tagesbriefing kumulativ**
+  Meldungen je Strang.   Bereinigung nach `retention_days` (inkl. archivierter Podcast-Folgen und deren Strang-Zuordnung); Timeline je Strang
+  höchstens `max_timeline_entries`. Fehler im Archiv sind nur Warnungen (Lauf ohne Historie). Größe: ca. 15–30 KB je Tag (eine Zeile je Meldung bzw. Strang). **Tagesbriefing kumulativ**
   (`carry_over: true`): Jeder Lauf nimmt die schon archivierten Meldungen des aktuellen lokalen Tages
   (`site.timezone`) wieder auf (Titel, URL, Quelle, Score, Kategorie, Zusammenfassung, Strang aus dem Archiv; ohne
   gespeicherte Zeit – Einträge vor dieser Version – gilt 00:00 Uhr des Tages), ohne Dubletten per Schlüssel; Sortierung,
@@ -536,10 +539,10 @@ Deep Dives (mit `weekly.audio: true` auch Wochenrückblicke); er ist mit `itunes
 
 ## Bewusst nicht gebaut
 
-- **Auswertung des Feedbacks im Workflow** (`data/feedback.json` aus Issues, sanfte Präferenzen im
-  Bewertungs-Prompt): nicht klein genug – bräuchte Issue-Rechte im Hauptworkflow, Parsing fremder Issue-Texte
-  (Prompt-Injection) und Regeln gegen Manipulation. Mögliche Erweiterung: eigener Workflow, der nur Issues mit Label
-  `feedback` vom Repo-Owner liest, je Quelle/Kategorie zählt und eine kleine Zusammenfassung committet.
+- **Feedback-Texte im Bewertungs-Prompt:** Issue-Texte fließen nie in LLM-Prompts (Schutz vor Prompt-Injection).
+  Stattdessen wertet `scout-sources.yml` ausschließlich `feedback`-Issues des Repo-Owners (`author_association == OWNER`)
+  rein numerisch je bekannter Quelle aus (`data/scout.json`) und schlägt dauerhaft negativ bewertete Feeds im
+  Aufräum-Issue zur Prüfung vor.
 - **Volltext in der Bewertung** (zweiter Request) und Volltext für alle Meldungen des Briefings (Laufzeit, Fairness
   gegenüber Seiten mit Paywall/Bot-Schutz); der Deep Dive lädt nur die Quellen seines einen Themas.
 - **Google-Suche (Grounding) im Deep-Dive-Skript:** zusammen mit strukturierter Ausgabe nicht verlässlich und die
