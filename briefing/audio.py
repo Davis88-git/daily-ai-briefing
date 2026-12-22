@@ -36,6 +36,20 @@ FULLTEXT_RULE = """- Some items include "fulltext_excerpt": the beginning of the
 class Turn:
     speaker: str
     text: str
+    # Geschätzter Beginn in der Folge (Sekunden) für klickbare Transkript-Zeitmarken; 0 = unbekannt bzw. Anfang.
+    start_seconds: int = 0
+
+
+def assign_timestamps(turns: Sequence[Turn], total_seconds: int) -> tuple[Turn, ...]:
+    """Beginn je Wortbeitrag anteilig an der Textlänge (Zeichen) über die Gesamtdauer verteilt."""
+    lengths = [max(1, len(t.text)) for t in turns]
+    total_chars = sum(lengths)
+    result, before = [], 0
+    for turn, length in zip(turns, lengths):
+        start = int(max(0, total_seconds) * before / total_chars) if total_chars else 0
+        result.append(Turn(turn.speaker, turn.text, start))
+        before += length
+    return tuple(result)
 
 
 @dataclass(frozen=True)
@@ -470,8 +484,8 @@ def make_episode(
     pcm = synthesize(script.turns, cfg, client=client, sleep=sleep, max_requests=cfg.audio.briefing.max_tts_requests)
     seconds = round(len(pcm) / 2 / SAMPLE_RATE)
     data = encode_mp3(pcm, cfg.audio.bitrate_kbps)
-    episode = AudioEpisode(f"briefing-{version}.mp3", script.title, seconds, tuple(script.turns), data,
-                           script_words=script.words, target_words=target, length_retries=script.retries)
+    episode = AudioEpisode(f"briefing-{version}.mp3", script.title, seconds, assign_timestamps(script.turns, seconds),
+                           data, script_words=script.words, target_words=target, length_retries=script.retries)
     log.info("Audio: %s, %.1f MB", length_line(episode, cfg.audio.words_per_minute), len(data) / 1e6)
     return episode, [script.model, cfg.audio.tts_model]
 
@@ -495,7 +509,7 @@ def mock_episode(
     turns.append(Turn(first, "That's it for today."))
     data = encode_mp3(b"\x00\x00" * SAMPLE_RATE * 3, cfg.audio.bitrate_kbps)
     target, _ = target_words(cfg, len(articles), len(podcasts))
-    episode = AudioEpisode(f"briefing-{version}.mp3", "Dry run", 3, tuple(turns), data,
+    episode = AudioEpisode(f"briefing-{version}.mp3", "Dry run", 3, assign_timestamps(turns, 3), data,
                            script_words=count_words(turns), target_words=target)
     log.info("Audio (Dry-Run): %s", length_line(episode, cfg.audio.words_per_minute))
     return episode

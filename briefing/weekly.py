@@ -22,7 +22,9 @@ from urllib.parse import urlsplit
 from pydantic import BaseModel, Field
 
 from .archive import ArchiveStore
-from .audio import SAMPLE_RATE, AudioEpisode, Turn, _script_schema, encode_mp3, parse_script, synthesize
+from .audio import (
+    SAMPLE_RATE, AudioEpisode, Turn, _script_schema, assign_timestamps, encode_mp3, parse_script, synthesize,
+)
 from .config import Config
 from .config import Weekly as WeeklyConfig
 from .feeds import truncate
@@ -353,12 +355,13 @@ def make_weekly_audio(
     pcm = synthesize(turns, cfg, client=client, sleep=sleep, clock=clock, time_budget=cfg.weekly.time_budget_seconds,
                      max_requests=cfg.weekly.max_tts_requests, label="Wochenrückblick")
     seconds = round(len(pcm) / 2 / SAMPLE_RATE)
-    return AudioEpisode(f"weekly-{version}.mp3", title, seconds, tuple(turns), encode_mp3(pcm, cfg.audio.bitrate_kbps), "weekly")
+    return AudioEpisode(f"weekly-{version}.mp3", title, seconds, assign_timestamps(turns, seconds),
+                        encode_mp3(pcm, cfg.audio.bitrate_kbps), "weekly")
 
 
 def mock_weekly_audio(title: str, turns: list[Turn], cfg: Config, version: str) -> AudioEpisode:
     data = encode_mp3(b"\x00\x00" * SAMPLE_RATE * 3, cfg.audio.bitrate_kbps)
-    return AudioEpisode(f"weekly-{version}.mp3", title, 3, tuple(turns), data, "weekly")
+    return AudioEpisode(f"weekly-{version}.mp3", title, 3, assign_timestamps(turns, 3), data, "weekly")
 
 
 def _links(raw: object) -> list[dict]:

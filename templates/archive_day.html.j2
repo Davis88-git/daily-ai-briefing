@@ -1,5 +1,11 @@
 {% extends "page.html.j2" %}
 {% block content %}
+{% if prev or next %}
+  <nav class="pager pager-top" aria-label="{{ ui.days }}">
+    <span>{% if prev %}<a href="{{ prev.href }}">← {{ prev.label }}</a>{% endif %}</span>
+    <span>{% if next %}<a href="{{ next.href }}">{{ next.label }} →</a>{% endif %}</span>
+  </nav>
+{% endif %}
 {% for group in groups %}
   <section class="category">
     <h2>{{ group.name }}</h2>

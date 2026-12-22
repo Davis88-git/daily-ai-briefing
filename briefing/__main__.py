@@ -17,7 +17,9 @@ from .archive import ArchiveStore, slugify
 from .audio import AudioEpisode, DeepDiveRef, Turn, length_line, make_episode, mock_episode
 from .config import Config, ConfigError, load_config
 from .deepdive import DeepDivePlan, choose_deepdives, make_deepdive, mock_deepdive
-from .episodes import EpisodeEntry, EpisodeIndex, entry_for, transcript_turns, write_transcript
+from .episodes import (
+    MAX_LINKS, EpisodeEntry, EpisodeIndex, clean_links, entry_for, transcript_timed_turns, write_transcript,
+)
 from .feeds import fetch_all, select_candidates
 from .llm import USAGE, LLMError, assess, digest_podcasts, make_client, mock_assess, mock_digest
 from .metrics import MetricsStore, run_entry, warnings_for
@@ -211,8 +213,35 @@ def reuse_episode(entry: EpisodeEntry, out_dir: Path) -> AudioEpisode | None:
     turns: tuple[Turn, ...] = ()
     if entry.transcript_file and (out_dir / entry.transcript_file).is_file():
         text = (out_dir / entry.transcript_file).read_text(encoding="utf-8")
-        turns = tuple(Turn(speaker, said) for speaker, said in transcript_turns(text))
+        turns = tuple(Turn(speaker, said, start) for speaker, said, start in transcript_timed_turns(text))
     return AudioEpisode(entry.file, entry.title, entry.seconds, turns, b"", entry.kind, entry.thread_id)
+
+
+def _link_list(rows: list[tuple[str, str, str]]) -> list[dict[str, str]]:
+    return clean_links([{"title": t, "url": u, "source": s} for t, u, s in rows], MAX_LINKS)
+
+
+def briefing_links(items: list, podcast_items: list) -> list[dict[str, str]]:
+    """Shownotes der Briefing-Folge: Meldungen und Podcast-Folgen der Seite (max. 25, nur http(s))."""
+    return _link_list([(i.title, i.url, i.source) for i in items] + [(p.title, p.url, p.show) for p in podcast_items])
+
+
+def deepdive_links(plan: DeepDivePlan) -> list[dict[str, str]]:
+    """Heutige Meldungen des Strangs, dann die Timeline (neueste zuerst)."""
+    return _link_list([(i.title, i.url, i.source) for i in plan.items]
+                      + [(e.headline, e.url, e.source) for e in reversed(plan.timeline) if e.url])
+
+
+def weekly_links(review: dict) -> list[dict[str, str]]:
+    return _link_list([(str(link.get("title") or ""), str(link.get("url") or ""), str(link.get("source") or ""))
+                       for theme in review.get("themes") or [] for link in theme.get("links") or []])
+
+
+def previous_day(archive: ArchiveStore | None, today: date) -> str | None:
+    """Letzter archivierte Tag vor heute (für „← Vortag“)."""
+    if archive is None:
+        return None
+    return max((d for d in archive.days if d < today.isoformat()), default=None)
 
 
 def run(args: argparse.Namespace) -> int:
@@ -501,16 +530,25 @@ def run(args: argparse.Namespace) -> int:
     ]
     if weekly_audio is not None and weekly_review is not None:
         published.append((weekly_audio, describe_weekly(weekly_review, cfg.audio.language)))
+    # Shownotes (Quellenlinks) je neu veröffentlichter Folge.
+    shownotes: dict[str, list[dict[str, str]]] = {}
+    if audio and not audio_kept:
+        shownotes[audio.filename] = briefing_links(items, podcast_items)
+    for plan, episode in deepdives:
+        shownotes[episode.filename] = deepdive_links(plan)
+    if weekly_audio is not None and weekly_review is not None:
+        shownotes[weekly_audio.filename] = weekly_links(weekly_review)
     page_weekly = weekly_audio
     if page_weekly is None and cumulative and episode_index is not None:
         page_weekly = next((ep for e in episode_index.on_day(today, "weekly") if (ep := reuse_episode(e, args.out))), None)
     today_files = {name for e, _ in published for name in (e.filename, e.filename.removesuffix(".mp3") + ".txt")}
     keep_files: set[str] = set()
-    feed_url, feed_xml = None, None
+    feed_url, feed_xml, feed_entries, base_url = None, None, None, None
     if episode_index is not None:
         try:
             for episode, description in published:
-                episode_index.add(entry_for(episode, today, now, description), replace_day=cumulative)
+                episode_index.add(entry_for(episode, today, now, description, shownotes.get(episode.filename)),
+                                  replace_day=cumulative)
             if audio_kept and previous_entry is not None:
                 # Ältere Briefing-Folgen desselben Tages (z. B. aus früheren Versionen) fallen weg.
                 episode_index.add(previous_entry, replace_day=True)
@@ -529,18 +567,18 @@ def run(args: argparse.Namespace) -> int:
                 annotate("warning", f"Episodenarchiv: {missing} MP3-Datei(en) fehlen in {args.out} – nicht im Feed")
             base_url = resolve_base_url(cfg)
             if base_url:
+                # Der Feed selbst entsteht nach den Zusatzseiten (Links auf Themen- bzw. Tagesseiten).
                 feed_entries = [
                     e if not e.transcript_file or e.transcript_file in today_files or (args.out / e.transcript_file).is_file()
                     else replace(e, transcript_file="")
                     for e in available
                 ]
-                feed_xml = build_feed(cfg, feed_entries, base_url, now)
                 feed_url = base_url + FEED_FILE
             else:
                 log.info("Kein site.base_url/SITE_BASE_URL – %s entfällt", FEED_FILE)
         except Exception as exc:
             episodes_failed("fortschreiben", exc)
-            episode_index, keep_files, feed_url, feed_xml = None, set(), None, None
+            episode_index, keep_files, feed_url, feed_entries = None, set(), None, None
 
     info = RunInfo(
         generated_at=now,
@@ -601,6 +639,14 @@ def run(args: argparse.Namespace) -> int:
         except Exception as exc:
             part_failed("Statusseite", "erzeugen", exc)
 
+    if feed_entries is not None and base_url:
+        try:
+            days = set(archive.days) if archive_ok and archive is not None else set()
+            feed_xml = build_feed(cfg, feed_entries, base_url, now, topics=topics, days=days)
+        except Exception as exc:
+            episodes_failed("Feed erzeugen", exc)
+            feed_url, feed_xml = None, None
+
     version = render_site(
         cfg, items, info, out_dir=args.out, template_dir=template_dir, static_dir=ROOT / "static",
         podcasts=podcast_items,
@@ -609,7 +655,8 @@ def run(args: argparse.Namespace) -> int:
         deepdives=[episode for _, episode in deepdives] + earlier_deepdives,
         keep_files=keep_files,
         feed_url=feed_url,
-        links=nav_links(cfg, archive=archive_ok, week=latest_week, status=status_ok),
+        links=nav_links(cfg, archive=archive_ok, week=latest_week, status=status_ok,
+                        prev_day=previous_day(archive, today) if archive_ok else None),
         topic_ids=topics,
         feedback_issue_url=issue_url(cfg) if cfg.feedback.enabled else None,
         weekly_audio=page_weekly,
