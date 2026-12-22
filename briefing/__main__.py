@@ -14,6 +14,7 @@ from typing import Any
 from zoneinfo import ZoneInfo
 
 from .archive import ArchiveStore, slugify
+from .article_feed import ARTICLE_FEED_FILE, TOP_FEED_FILE, build_article_feed
 from .audio import AudioEpisode, DeepDiveRef, Turn, length_line, make_episode, mock_episode
 from .config import Config, ConfigError, load_config
 from .deepdive import DeepDivePlan, choose_deepdives, make_deepdive, mock_deepdive
@@ -507,6 +508,7 @@ def run(args: argparse.Namespace) -> int:
     today_files = {name for e, _ in published for name in (e.filename, e.filename.removesuffix(".mp3") + ".txt")}
     keep_files: set[str] = set()
     feed_url, feed_xml = None, None
+    base_url = resolve_base_url(cfg) if cfg.article_feeds.enabled or episode_index is not None else None
     if episode_index is not None:
         try:
             for episode, description in published:
@@ -527,7 +529,6 @@ def run(args: argparse.Namespace) -> int:
                      len(episode_index.episodes), episode_index.total_bytes() / 1e6, len(removed), missing)
             if missing:
                 annotate("warning", f"Episodenarchiv: {missing} MP3-Datei(en) fehlen in {args.out} – nicht im Feed")
-            base_url = resolve_base_url(cfg)
             if base_url:
                 feed_entries = [
                     e if not e.transcript_file or e.transcript_file in today_files or (args.out / e.transcript_file).is_file()
@@ -601,6 +602,24 @@ def run(args: argparse.Namespace) -> int:
         except Exception as exc:
             part_failed("Statusseite", "erzeugen", exc)
 
+    article_xml: dict[str, bytes] = {}
+    if cfg.article_feeds.enabled and base_url:
+        if archive is None:
+            entries = [dict(vars(item), date=today.isoformat()) for item in items]
+        else:
+            entries = [
+                dict(entry, date=day, thread_title=thread.title if (thread := archive.threads.get(
+                    str(entry.get("thread_id") or ""))) else "")
+                for day, day_items in archive.days.items() for entry in day_items
+            ]
+        article_xml = {
+            ARTICLE_FEED_FILE: build_article_feed(cfg, entries, base_url, now, feed_file=ARTICLE_FEED_FILE,
+                                                  topic_ids=topics),
+            TOP_FEED_FILE: build_article_feed(cfg, entries, base_url, now, feed_file=TOP_FEED_FILE,
+                                              title_suffix=" · Top", min_score=cfg.article_feeds.top_min_score,
+                                              topic_ids=topics),
+        }
+
     version = render_site(
         cfg, items, info, out_dir=args.out, template_dir=template_dir, static_dir=ROOT / "static",
         podcasts=podcast_items,
@@ -609,6 +628,7 @@ def run(args: argparse.Namespace) -> int:
         deepdives=[episode for _, episode in deepdives] + earlier_deepdives,
         keep_files=keep_files,
         feed_url=feed_url,
+        article_feed_files=tuple(article_xml),
         links=nav_links(cfg, archive=archive_ok, week=latest_week, status=status_ok),
         topic_ids=topics,
         feedback_issue_url=issue_url(cfg) if cfg.feedback.enabled else None,
@@ -622,6 +642,12 @@ def run(args: argparse.Namespace) -> int:
         feed_path.write_bytes(feed_xml)
     elif feed_path.exists():
         feed_path.unlink()
+    for filename in (ARTICLE_FEED_FILE, TOP_FEED_FILE):
+        path = args.out / filename
+        if filename in article_xml:
+            path.write_bytes(article_xml[filename])
+        else:
+            path.unlink(missing_ok=True)
     log.info(
         "Seite erzeugt: %s (Version %s, %d Meldungen, %d Podcast-Folgen)",
         args.out / "index.html", version, len(items), len(podcast_items),

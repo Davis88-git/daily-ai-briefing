@@ -10,8 +10,9 @@ from __future__ import annotations
 import itertools
 import json
 import re
+from collections import Counter
 from collections.abc import Iterator, Sequence
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo
@@ -49,6 +50,9 @@ PAGE_UI = {
         "search_error": "Suchindex nicht verfügbar.",
         "days": "Tage",
         "topics": "Themenstränge",
+        "radar": "Themenradar · 30 Tage",
+        "distribution": "Kategorien · 30 Tage",
+        "radar_counts": "{recent} / {month} · 7d / 30d",
         "weeks": "Wochenrückblicke",
         "weekly": "🗓 Wochenrückblick {label}",
         "weekly_title": "Wochenrückblick {label}",
@@ -90,6 +94,9 @@ PAGE_UI = {
         "search_error": "Search index unavailable.",
         "days": "Days",
         "topics": "Story threads",
+        "radar": "Topic radar · 30 days",
+        "distribution": "Categories · 30 days",
+        "radar_counts": "{recent} / {month} · 7d / 30d",
         "weeks": "Weekly reviews",
         "weekly": "🗓 Weekly review {label}",
         "weekly_title": "Weekly review {label}",
@@ -199,11 +206,11 @@ class _Writer:
         self.env = make_env(template_dir)
         self.local = now.astimezone(ZoneInfo(cfg.site.timezone))
 
-    def write(self, relative: str, template: str, **context) -> None:
+    def write(self, relative: str, template: str, *, scripts: Sequence[str] = (), copy_mode: str = "", **context) -> None:
         root = "../" * relative.count("/")
         ui = {**UI[self.lang], **PAGE_UI[self.lang]}
         html = self.env.get_template(template).render(
-            lang=self.lang, ui=ui, site=self.cfg.site, root=root, script=context.pop("script", None),
+            lang=self.lang, ui=ui, site=self.cfg.site, root=root, scripts=scripts, copy_mode=copy_mode,
             stamp=ui["page_stamp"].format(stamp=_stamp(self.local, self.lang)), **context,
         )
         path = self.out_dir / relative
@@ -216,6 +223,33 @@ def _prune_dir(directory: Path, pattern: re.Pattern[str], keep: set[str]) -> Non
         for old in directory.iterdir():
             if old.is_file() and pattern.match(old.name) and old.name not in keep:
                 old.unlink()
+
+
+def _topic_radar(archive: ArchiveStore, topics: set[str], today: date) -> dict:
+    days = [(today - timedelta(days=offset)).isoformat() for offset in range(29, -1, -1)]
+    ranked = []
+    for thread_id in topics:
+        thread = archive.threads[thread_id]
+        counts = Counter(e.date for e in thread.timeline)
+        series = [counts[day] for day in days]
+        if month := sum(series):
+            recent = sum(series[-7:])
+            rank = (-recent, -month, -date.fromisoformat(thread.last_updated).toordinal(), thread_id)
+            ranked.append((rank, thread, series, recent, month))
+    ranked.sort(key=lambda row: row[0])
+    categories = Counter(str(e.get("category") or "–") for day in days for e in archive.days.get(day, ()))
+    max_count = max(categories.values(), default=1)
+    return {
+        "threads": [
+            {"href": f"../{TOPIC_DIR}/{thread.id}.html", "title": thread.title, "points": sparkline(series),
+             "recent_count": recent, "month_count": month}
+            for _, thread, series, recent, month in ranked[:6]
+        ],
+        "categories": [
+            {"name": name, "count": count, "bar_width": max(1, round(160 * count / max_count))}
+            for name, count in sorted(categories.items(), key=lambda row: (-row[1], row[0]))
+        ],
+    }
 
 
 def render_archive(
@@ -268,7 +302,8 @@ def render_archive(
         title=PAGE_UI[lang]["archive_title"], heading=PAGE_UI[lang]["archive_title"],
         subtitle=_plural(UI[lang]["count"], sum(len(archive.days[d]) for d in days)),
         search=cfg.pages.search,
-        script="search.js" if cfg.pages.search else None,
+        scripts=("search.js",) if cfg.pages.search else (),
+        radar=_topic_radar(archive, topics, writer.local.date()) if days else None,
         days=[{"href": f"{d}.html", "label": _long_date(date.fromisoformat(d), lang),
                "count": _plural(UI[lang]["count"], len(archive.days[d]))} for d in reversed(days)],
         topics=[{"href": f"../{TOPIC_DIR}/{t.id}.html", "title": t.title, "meta": _topic_meta(t, lang)}
@@ -298,6 +333,7 @@ def render_archive(
             f"{TOPIC_DIR}/{thread_id}.html", "topic.html.j2",
             title=thread.title, heading=thread.title, subtitle=_topic_meta(thread, lang),
             status=thread.status, timeline=timeline, archive_href=f"../{ARCHIVE_DIR}/index.html",
+            scripts=("copy-md.js",), copy_mode="topic",
         )
     _prune_dir(out_dir / TOPIC_DIR, TOPIC_FILE, {f"{t}.html" for t in topics})
     return topics
@@ -354,6 +390,7 @@ def render_weekly(
             next={"href": f"{ordered[n + 1]['week']}.html", "label": week_label(ordered[n + 1]["week"], lang)}
             if n + 1 < len(ordered) else None,
             archive_href=f"../{ARCHIVE_DIR}/index.html" if cfg.pages.enabled else "",
+            scripts=("copy-md.js",), copy_mode="weekly",
         )
     _prune_dir(out_dir / WEEK_DIR, WEEK_FILE, {f"{w['week']}.html" for w in ordered})
 

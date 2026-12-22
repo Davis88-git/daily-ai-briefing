@@ -113,8 +113,8 @@ uv pip install --python .venv\Scripts\python.exe -r requirements.txt
 - **Quellen-Scout lokal:** `.venv\Scripts\python -m briefing.scout --dry-run` (echte Abrufe von Feeds, Hacker News
   usw., aber ohne GitHub/Gemini und ohne Schreiben von `data/scout.json`); Optionen `--scout`, `--scout-stats`,
   `--archive`, `--no-discover`.
-- **Podcast-Feed lokal:** nur mit `site.base_url` oder Umgebungsvariable `SITE_BASE_URL`, z. B.
-  `$env:SITE_BASE_URL = "http://localhost:8000/dist/"`; sonst entfällt `podcast.xml`.
+- **Feeds lokal:** nur mit `site.base_url` oder Umgebungsvariable `SITE_BASE_URL`, z. B.
+  `$env:SITE_BASE_URL = "http://localhost:8000/dist/"`; sonst entfallen `podcast.xml`, `feed.xml` und `top.xml`.
 
 ## Konfiguration
 
@@ -207,6 +207,14 @@ Alles Fachliche steht in `config.yaml` und wird beim Laden validiert (Tippfehler
   ohne externen Dienst und mit dem vorhandenen `contents: write` verwaltbar; ausgeliefert wird trotzdem von
   Pages (gleiche Herkunft – CSP `media-src 'self'` bleibt, Feed-URLs bleiben stabil). Ohne lesbaren Index löscht
   der Workflow nichts; fehlen beim Wiederherstellen Dateien, fehlen sie nur in diesem Deploy im Feed.
+- **Artikel-Feeds:** `feed.xml` und `top.xml` (Atom 1.0) enthalten kuratierte Artikel aus dem Archiv, ohne Archiv
+  nur die aktuelle Ausgabe. Unter `article_feeds` lassen sich der Zeitraum (`max_days`, 14), die Obergrenze
+  (`max_entries`, 100) und der Mindestscore für `top.xml` (`top_min_score`, 8) einstellen. Beide Feeds verwenden
+  dieselbe Basis-URL wie der Podcast-Feed und lassen sich mit `article_feeds.enabled: false` abschalten.
+- **Markdown & Offline:** Das Briefing (auch nur die Top-Meldungen), Wochenrückblicke und Themen-Timelines lassen
+  sich direkt als Markdown mit Quellenlinks kopieren. Unter HTTPS oder `localhost` speichert die App besuchte
+  Seiten und den abgerufenen Suchindex lokal; „Offline speichern“ lädt die Hörfassung ausdrücklich herunter.
+  Der Browser-Cache behält höchstens 35 Seiten-/Suchindex-Einträge und zwei gespeicherte Folgen.
 - **Gedächtnis:** Abschnitt `archive` – `data/archive.json` speichert je Tag die Meldungen der Seite (Titel, URL,
   Quelle, Score, Kategorie, Zusammenfassung gekürzt auf `summary_chars` (400), Veröffentlichungszeit `published`,
   Strang) und Themenstränge (`threads`: stabile ID aus dem
@@ -229,7 +237,9 @@ Alles Fachliche steht in `config.yaml` und wird beim Laden validiert (Tippfehler
 - **Archiv & Suche:** Abschnitt `pages` (braucht `archive`) – ohne LLM bei jedem Lauf neu aus `archive.json`
   (`dist/` ist flüchtig): `archiv/<YYYY-MM-DD>.html` je Tag (Meldungen nach Kategorie, Links nur `http(s)`),
   `archiv/index.html` mit Tagen, Wochenrückblicken, Themensträngen und Volltextsuche, `thema/<id>.html` mit der
-  Timeline je Strang (ab 2 Meldungen, höchstens `max_topic_pages`). Die Suche ist ein eigenes Inline-Script (CSP-Hash,
+  Timeline je Strang (ab 2 Meldungen, höchstens `max_topic_pages`). Das 30-Tage-Themenradar zeigt bis zu sechs
+  aktive Stränge mit 7-/30-Tage-Zählung und die Verteilung aller archivierten Meldungen nach Kategorie.
+  Die Suche ist ein eigenes Inline-Script (CSP-Hash,
   keine Fremd-Skripte), lädt `search-index.json` (gleiche Herkunft, neueste `max_index_items` Meldungen, Zusammenfassung
   auf `summary_chars` gekürzt; `<`/`>`/`&` als Unicode-Escape) und setzt Treffer nur per `textContent`. Größe:
   Index ~0,3 KB je Meldung, Seiten je ~10 KB (Inline-CSS). Hauptseite: Link „🗂 Archiv & Suche“; die Strang-Zeile
@@ -496,8 +506,8 @@ Deep Dives (mit `weekly.audio: true` auch Wochenrückblicke); er ist mit `itunes
   (`deepdive.fulltext_max_articles`), über den SSRF-geschützten Abruf (wie beim Quellen-Scout) mit Größenlimit; der
   Auszug geht als markierte Daten in den ohnehin stattfindenden
   Skript-Request, erscheint nie auf der Seite und wird nicht gespeichert.
-- **Zusatzseiten:** Archiv-, Themen-, Wochen- und Statusseiten haben dieselbe CSP (`script-src 'none'` bzw. nur der
-  Hash des Such-Scripts), alle Texte laufen durch Autoescaping, Links nur `http(s)`.
+- **Zusatzseiten:** Archiv-, Themen-, Wochen- und Statusseiten haben dieselbe CSP (`script-src 'none'` oder
+  SHA-256-Hashes für die eingebettete Suche bzw. Markdown-Kopie). Alle Texte laufen durch Autoescaping.
 
 ## Bewusst nicht gebaut
 

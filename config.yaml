@@ -274,6 +274,14 @@ episodes:
   enabled: true
   retention_days: 60               # ältere Folgen fallen aus Feed, Seite und Release
   max_total_mb: 300                # Größenlimit aller Folgen (älteste zuerst entfernt; Pages max. 1 GB)
+
+# Atom-Feeds für kuratierte Artikel: feed.xml (alle) und top.xml (ab top_min_score).
+article_feeds:
+  enabled: true
+  top_min_score: 8
+  max_days: 14
+  max_entries: 100
+
 # Quellen-Scout (Workflow scout-sources.yml, wöchentlich): findet neue Quellen (zitierte Domains aus Archiv und
 # Feed-Anreißern, Hacker News, optional Hugging Face Daily Papers, Reddit, Gemini mit Google-Suche), sucht den Feed
 # und prüft ihn (erreichbar, parsebar, frisch, Sprache). Gültige Feeds laufen zuerst im Schattenmodus: der Hauptlauf

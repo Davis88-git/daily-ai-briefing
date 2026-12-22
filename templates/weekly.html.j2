@@ -9,9 +9,9 @@
 </section>
 {% endif %}
 {% if intro %}
-  <p class="summary">{{ intro }}</p>
+  <p class="summary" data-md-intro>{{ intro }}</p>
 {% endif %}
-  <section class="category">
+  <section class="category" data-md-section>
     <h2>{{ ui.themes }}</h2>
 {% for theme in themes %}
     <article class="card">
@@ -28,7 +28,7 @@
 {% endfor %}
   </section>
 {% if developments %}
-  <section class="category">
+  <section class="category" data-md-section>
     <h2>{{ ui.developments }}</h2>
 {% for dev in developments %}
     <article class="card">
@@ -44,7 +44,7 @@
   </section>
 {% endif %}
 {% if takeaways %}
-  <section class="category">
+  <section class="category" data-md-section>
     <h2>{{ ui.takeaways }}</h2>
     <ul class="points">
 {% for takeaway in takeaways %}
