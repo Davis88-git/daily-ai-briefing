@@ -30,11 +30,17 @@
     "2026-12-23": {
      "articles": 2,
      "hits": 2
+    },
+    "2026-12-24": {
+     "articles": 2,
+     "hits": 1
     }
    },
    "seen": {
     "45cdc552181d9f31": "2026-12-23",
-    "460595537776b91b": "2026-12-23"
+    "460595537776b91b": "2026-12-23",
+    "8be9a79cceeb5553": "2026-12-24",
+    "d178049940c98ff8": "2026-12-24"
    }
   },
   "https://support.claude.com/feed.xml": {
@@ -45,6 +51,10 @@
     },
     "2026-12-23": {
      "articles": 12,
+     "hits": 0
+    },
+    "2026-12-24": {
+     "articles": 9,
      "hits": 0
     }
    },
@@ -73,7 +83,16 @@
     "b6ab085412e175df": "2026-12-23",
     "daf07092056b1e0a": "2026-12-23",
     "e307ee6cb169086f": "2026-12-23",
-    "fdd07ef56d02e8c8": "2026-12-23"
+    "fdd07ef56d02e8c8": "2026-12-23",
+    "0545ce214a891bd9": "2026-12-24",
+    "14a996a6e58ef1c9": "2026-12-24",
+    "65c99de17174fc0a": "2026-12-24",
+    "6839d81e24f4cff2": "2026-12-24",
+    "6fd0da4f62328a87": "2026-12-24",
+    "890b8ba2467f97fb": "2026-12-24",
+    "d6333251d96b8664": "2026-12-24",
+    "e148aeda7b871731": "2026-12-24",
+    "f00beaa6f1e3ed42": "2026-12-24"
    }
   },
   "https://www.nature.com/nenergy.rss": {
@@ -104,6 +123,10 @@
     },
     "2026-12-23": {
      "articles": 12,
+     "hits": 0
+    },
+    "2026-12-24": {
+     "articles": 9,
      "hits": 0
     }
    },
@@ -171,14 +194,23 @@
     "ba65ee6195e92a02": "2026-12-23",
     "ca0884ba99e699dd": "2026-12-23",
     "f0a8b81a77fc2608": "2026-12-23",
-    "f5921ebf24d7a5a1": "2026-12-23"
+    "f5921ebf24d7a5a1": "2026-12-23",
+    "04f3fe488bdb775a": "2026-12-24",
+    "0de29d46c001a1a9": "2026-12-24",
+    "33cd9984c61349e9": "2026-12-24",
+    "38be34461219960d": "2026-12-24",
+    "446a9ac3fb43de24": "2026-12-24",
+    "558afc76a23500a2": "2026-12-24",
+    "61db0098db0c0db0": "2026-12-24",
+    "9ba61fa4b305906a": "2026-12-24",
+    "ee532fae60e27dfb": "2026-12-24"
    }
   }
  },
  "feeds": {
   "https://arstechnica.com/ai/feed/": {
    "first_seen": "2026-12-16",
-   "last_hit": "2026-12-23"
+   "last_hit": "2026-12-24"
   },
   "https://blogs.nvidia.com/feed/": {
    "first_seen": "2026-12-16",
@@ -198,7 +230,7 @@
   },
   "https://latent.space/feed": {
    "first_seen": "2026-12-16",
-   "last_hit": "2026-12-23"
+   "last_hit": "2026-12-24"
   },
   "https://mistral.ai/news/rss": {
    "first_seen": "2026-12-16",
@@ -210,15 +242,15 @@
   },
   "https://openai.com/news/rss.xml": {
    "first_seen": "2026-12-16",
-   "last_hit": "2026-12-23"
+   "last_hit": "2026-12-24"
   },
   "https://rss.golem.de/rss.php?feed=ATOM1.0": {
    "first_seen": "2026-12-16",
-   "last_hit": "2026-12-23"
+   "last_hit": "2026-12-24"
   },
   "https://simonwillison.net/atom/everything/": {
    "first_seen": "2026-12-16",
-   "last_hit": "2026-12-23"
+   "last_hit": "2026-12-24"
   },
   "https://spectrum.ieee.org/feeds/topic/artificial-intelligence.rss": {
    "first_seen": "2026-12-16",
@@ -226,19 +258,19 @@
   },
   "https://t3n.de/tag/kuenstliche-intelligenz/rss.xml": {
    "first_seen": "2026-12-16",
-   "last_hit": "2026-12-23"
+   "last_hit": "2026-12-24"
   },
   "https://techcrunch.com/category/artificial-intelligence/feed/": {
    "first_seen": "2026-12-16",
-   "last_hit": "2026-12-23"
+   "last_hit": "2026-12-24"
   },
   "https://techcrunch.com/category/transportation/feed/": {
    "first_seen": "2026-12-16",
-   "last_hit": "2026-12-23"
+   "last_hit": "2026-12-24"
   },
   "https://the-decoder.de/feed/": {
    "first_seen": "2026-12-16",
-   "last_hit": "2026-12-23"
+   "last_hit": "2026-12-24"
   },
   "https://www.anthropic.com/news": {
    "first_seen": "2026-12-16",
@@ -246,7 +278,7 @@
   },
   "https://www.heise.de/thema/Kuenstliche-Intelligenz.xml": {
    "first_seen": "2026-12-16",
-   "last_hit": "2026-12-23"
+   "last_hit": "2026-12-24"
   },
   "https://www.microsoft.com/en-us/research/feed/": {
    "first_seen": "2026-12-16",
@@ -258,7 +290,7 @@
   },
   "https://www.theverge.com/rss/ai-artificial-intelligence/index.xml": {
    "first_seen": "2026-12-16",
-   "last_hit": "2026-12-23"
+   "last_hit": "2026-12-24"
   },
   "https://www.wired.com/feed/tag/ai/latest/rss": {
    "first_seen": "2026-12-16",
