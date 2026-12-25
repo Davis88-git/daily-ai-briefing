@@ -128,6 +128,10 @@
     "2026-12-24": {
      "articles": 9,
      "hits": 0
+    },
+    "2026-12-25": {
+     "articles": 20,
+     "hits": 2
     }
    },
    "seen": {
@@ -203,7 +207,27 @@
     "558afc76a23500a2": "2026-12-24",
     "61db0098db0c0db0": "2026-12-24",
     "9ba61fa4b305906a": "2026-12-24",
-    "ee532fae60e27dfb": "2026-12-24"
+    "ee532fae60e27dfb": "2026-12-24",
+    "13100d3c05eecd49": "2026-12-25",
+    "292ff8987cb61c15": "2026-12-25",
+    "2a24758d6c3d9e5b": "2026-12-25",
+    "4391aef116e59941": "2026-12-25",
+    "4ead232d06086325": "2026-12-25",
+    "55c79051c0a80216": "2026-12-25",
+    "5f88eb759f7d68b3": "2026-12-25",
+    "6769a774f5b7c176": "2026-12-25",
+    "73b03f237eba7062": "2026-12-25",
+    "8cc7a76f2c37e87e": "2026-12-25",
+    "ac99577a4b315c5c": "2026-12-25",
+    "b2c375ac9d4ec95d": "2026-12-25",
+    "b5d0e36426fbf71f": "2026-12-25",
+    "b951f85cbcda502d": "2026-12-25",
+    "c11049d2bf497e61": "2026-12-25",
+    "d159bc437e4799f4": "2026-12-25",
+    "e1270c407483879e": "2026-12-25",
+    "e4df982e34f80050": "2026-12-25",
+    "f649dac7c2024425": "2026-12-25",
+    "ff3e8a5ad66e0004": "2026-12-25"
    }
   }
  },
@@ -230,7 +254,7 @@
   },
   "https://latent.space/feed": {
    "first_seen": "2026-12-16",
-   "last_hit": "2026-12-24"
+   "last_hit": "2026-12-25"
   },
   "https://mistral.ai/news/rss": {
    "first_seen": "2026-12-16",
@@ -246,7 +270,7 @@
   },
   "https://rss.golem.de/rss.php?feed=ATOM1.0": {
    "first_seen": "2026-12-16",
-   "last_hit": "2026-12-24"
+   "last_hit": "2026-12-25"
   },
   "https://simonwillison.net/atom/everything/": {
    "first_seen": "2026-12-16",
@@ -270,7 +294,7 @@
   },
   "https://the-decoder.de/feed/": {
    "first_seen": "2026-12-16",
-   "last_hit": "2026-12-24"
+   "last_hit": "2026-12-25"
   },
   "https://www.anthropic.com/news": {
    "first_seen": "2026-12-16",
@@ -278,7 +302,7 @@
   },
   "https://www.heise.de/thema/Kuenstliche-Intelligenz.xml": {
    "first_seen": "2026-12-16",
-   "last_hit": "2026-12-24"
+   "last_hit": "2026-12-25"
   },
   "https://www.microsoft.com/en-us/research/feed/": {
    "first_seen": "2026-12-16",
@@ -290,7 +314,7 @@
   },
   "https://www.theverge.com/rss/ai-artificial-intelligence/index.xml": {
    "first_seen": "2026-12-16",
-   "last_hit": "2026-12-24"
+   "last_hit": "2026-12-25"
   },
   "https://www.wired.com/feed/tag/ai/latest/rss": {
    "first_seen": "2026-12-16",
