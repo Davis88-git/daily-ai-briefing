@@ -132,6 +132,10 @@
     "2026-12-25": {
      "articles": 20,
      "hits": 2
+    },
+    "2026-12-26": {
+     "articles": 20,
+     "hits": 1
     }
    },
    "seen": {
@@ -227,7 +231,27 @@
     "e1270c407483879e": "2026-12-25",
     "e4df982e34f80050": "2026-12-25",
     "f649dac7c2024425": "2026-12-25",
-    "ff3e8a5ad66e0004": "2026-12-25"
+    "ff3e8a5ad66e0004": "2026-12-25",
+    "164fb4cd594fea3d": "2026-12-26",
+    "26d69a2afb56fb63": "2026-12-26",
+    "2cc1f387157da4c4": "2026-12-26",
+    "2d2ca63dc33b7797": "2026-12-26",
+    "4bd70395d43fddb1": "2026-12-26",
+    "4ef3afa73fcecd2a": "2026-12-26",
+    "4fe163fa04d78bf5": "2026-12-26",
+    "5c634818c7a1b944": "2026-12-26",
+    "80f594e72440cc3d": "2026-12-26",
+    "8e319e3a7334f9ab": "2026-12-26",
+    "904e1567aa8aae6f": "2026-12-26",
+    "9c22381b38b41d0f": "2026-12-26",
+    "9c9950640bf8fef3": "2026-12-26",
+    "a0c61cee2a871b0b": "2026-12-26",
+    "aa743df74ff7d790": "2026-12-26",
+    "b0456c44972d6d4e": "2026-12-26",
+    "b733d4cf09ee712b": "2026-12-26",
+    "d3c6b79e82d89c70": "2026-12-26",
+    "e5c957aa6545dff3": "2026-12-26",
+    "feebcbb03b2a6e5f": "2026-12-26"
    }
   }
  },
@@ -270,7 +294,7 @@
   },
   "https://rss.golem.de/rss.php?feed=ATOM1.0": {
    "first_seen": "2026-12-16",
-   "last_hit": "2026-12-25"
+   "last_hit": "2026-12-26"
   },
   "https://simonwillison.net/atom/everything/": {
    "first_seen": "2026-12-16",
@@ -282,7 +306,7 @@
   },
   "https://t3n.de/tag/kuenstliche-intelligenz/rss.xml": {
    "first_seen": "2026-12-16",
-   "last_hit": "2026-12-24"
+   "last_hit": "2026-12-26"
   },
   "https://techcrunch.com/category/artificial-intelligence/feed/": {
    "first_seen": "2026-12-16",
@@ -294,7 +318,7 @@
   },
   "https://the-decoder.de/feed/": {
    "first_seen": "2026-12-16",
-   "last_hit": "2026-12-25"
+   "last_hit": "2026-12-26"
   },
   "https://www.anthropic.com/news": {
    "first_seen": "2026-12-16",
@@ -302,7 +326,7 @@
   },
   "https://www.heise.de/thema/Kuenstliche-Intelligenz.xml": {
    "first_seen": "2026-12-16",
-   "last_hit": "2026-12-25"
+   "last_hit": "2026-12-26"
   },
   "https://www.microsoft.com/en-us/research/feed/": {
    "first_seen": "2026-12-16",
