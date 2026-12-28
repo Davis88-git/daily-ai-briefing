@@ -140,6 +140,10 @@
     "2026-12-27": {
      "articles": 20,
      "hits": 0
+    },
+    "2026-12-28": {
+     "articles": 20,
+     "hits": 0
     }
    },
    "seen": {
@@ -275,7 +279,27 @@
     "cfb99ddff4e343ab": "2026-12-27",
     "d0f3a71612c322da": "2026-12-27",
     "d62e053cd8b2f938": "2026-12-27",
-    "dddb3bf621f3a581": "2026-12-27"
+    "dddb3bf621f3a581": "2026-12-27",
+    "04a744346414657d": "2026-12-28",
+    "38251ca2011317e5": "2026-12-28",
+    "45b9eacde0c58e59": "2026-12-28",
+    "472dc510f4eb48b7": "2026-12-28",
+    "4d700b83e6dea17c": "2026-12-28",
+    "5af4937acd40b03b": "2026-12-28",
+    "60587451537ced10": "2026-12-28",
+    "6a49e88a7f848560": "2026-12-28",
+    "79f2627031f0fd80": "2026-12-28",
+    "81479f23c0dd0a14": "2026-12-28",
+    "8d41b1e3a8bc8cfc": "2026-12-28",
+    "9460333164e71f06": "2026-12-28",
+    "969504b873985ccc": "2026-12-28",
+    "988cf6d80b08424c": "2026-12-28",
+    "99bfba3173be6171": "2026-12-28",
+    "c0133276b96380f5": "2026-12-28",
+    "c63129f76377dcdf": "2026-12-28",
+    "d96d999f8979bb40": "2026-12-28",
+    "e3b861839545c18e": "2026-12-28",
+    "eda11ef9b67a6886": "2026-12-28"
    }
   }
  },
@@ -290,7 +314,7 @@
   },
   "https://deepmind.google/blog/rss.xml": {
    "first_seen": "2026-12-16",
-   "last_hit": "2026-12-23"
+   "last_hit": "2026-12-28"
   },
   "https://engineering.fb.com/category/ml-applications/feed/": {
    "first_seen": "2026-12-16",
@@ -318,11 +342,11 @@
   },
   "https://rss.golem.de/rss.php?feed=ATOM1.0": {
    "first_seen": "2026-12-16",
-   "last_hit": "2026-12-27"
+   "last_hit": "2026-12-28"
   },
   "https://simonwillison.net/atom/everything/": {
    "first_seen": "2026-12-16",
-   "last_hit": "2026-12-27"
+   "last_hit": "2026-12-28"
   },
   "https://spectrum.ieee.org/feeds/topic/artificial-intelligence.rss": {
    "first_seen": "2026-12-16",
@@ -330,11 +354,11 @@
   },
   "https://t3n.de/tag/kuenstliche-intelligenz/rss.xml": {
    "first_seen": "2026-12-16",
-   "last_hit": "2026-12-27"
+   "last_hit": "2026-12-28"
   },
   "https://techcrunch.com/category/artificial-intelligence/feed/": {
    "first_seen": "2026-12-16",
-   "last_hit": "2026-12-27"
+   "last_hit": "2026-12-28"
   },
   "https://techcrunch.com/category/transportation/feed/": {
    "first_seen": "2026-12-16",
@@ -342,7 +366,7 @@
   },
   "https://the-decoder.de/feed/": {
    "first_seen": "2026-12-16",
-   "last_hit": "2026-12-27"
+   "last_hit": "2026-12-28"
   },
   "https://www.anthropic.com/news": {
    "first_seen": "2026-12-16",
@@ -350,7 +374,7 @@
   },
   "https://www.heise.de/thema/Kuenstliche-Intelligenz.xml": {
    "first_seen": "2026-12-16",
-   "last_hit": "2026-12-27"
+   "last_hit": "2026-12-28"
   },
   "https://www.microsoft.com/en-us/research/feed/": {
    "first_seen": "2026-12-16",
