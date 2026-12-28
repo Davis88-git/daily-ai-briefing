@@ -198,6 +198,9 @@ feeds:
   - name: "The Decoder (EN)"
     url: "https://the-decoder.com/feed/"
     enabled: false
+  # Scout 2026-12-28: aclanthology.org – 14 Artikel, 7 mit Score ≥ 6 (50 %) in 12 Tagen Schattenmodus
+  - name: "Paper Index on ACL Anthology"
+    url: "https://aclanthology.org/papers/index.xml"
 # Podcasts mit Transkript im Feed (Podcasting 2.0, <podcast:transcript>). Folgen ohne Transkript werden
 # übersprungen. Alle neuen Folgen gehen in EINEN zusätzlichen Gemini-Request; scheitert er, erscheinen die
 # Artikel trotzdem und die Folgen werden beim nächsten Lauf nachgeholt.
