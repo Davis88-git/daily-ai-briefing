@@ -56,6 +56,10 @@
     "2026-12-24": {
      "articles": 9,
      "hits": 0
+    },
+    "2026-12-29": {
+     "articles": 1,
+     "hits": 1
     }
    },
    "seen": {
@@ -92,7 +96,26 @@
     "890b8ba2467f97fb": "2026-12-24",
     "d6333251d96b8664": "2026-12-24",
     "e148aeda7b871731": "2026-12-24",
-    "f00beaa6f1e3ed42": "2026-12-24"
+    "f00beaa6f1e3ed42": "2026-12-24",
+    "e348331de84c7c66": "2026-12-29"
+   }
+  },
+  "https://www.creativebloq.com/feeds.xml": {
+   "days": {
+    "2026-12-29": {
+     "articles": 8,
+     "hits": 0
+    }
+   },
+   "seen": {
+    "12d8cc282e32ab5d": "2026-12-29",
+    "14adcffc0b5957b8": "2026-12-29",
+    "341616a7f2251ee0": "2026-12-29",
+    "3dcce554e05130bd": "2026-12-29",
+    "3e85e5c1521fdff2": "2026-12-29",
+    "5fc67be97099cfc3": "2026-12-29",
+    "67e6f263bd0b2dd0": "2026-12-29",
+    "8fe382e09f186c0b": "2026-12-29"
    }
   },
   "https://www.nature.com/nenergy.rss": {
@@ -143,6 +166,10 @@
     },
     "2026-12-28": {
      "articles": 20,
+     "hits": 0
+    },
+    "2026-12-29": {
+     "articles": 11,
      "hits": 0
     }
    },
@@ -299,14 +326,25 @@
     "c63129f76377dcdf": "2026-12-28",
     "d96d999f8979bb40": "2026-12-28",
     "e3b861839545c18e": "2026-12-28",
-    "eda11ef9b67a6886": "2026-12-28"
+    "eda11ef9b67a6886": "2026-12-28",
+    "169d421ca52eb0ba": "2026-12-29",
+    "26b86d9551a5046c": "2026-12-29",
+    "28410ab3421c7fc3": "2026-12-29",
+    "2e4cee8ebd859bdb": "2026-12-29",
+    "360ab2f8255221f4": "2026-12-29",
+    "3e195c914a44927d": "2026-12-29",
+    "892a88a84bb20232": "2026-12-29",
+    "9f8560db11b055c7": "2026-12-29",
+    "cb4d59eb135dfc6d": "2026-12-29",
+    "e251ef3fc47314d0": "2026-12-29",
+    "facfd111d40f9318": "2026-12-29"
    }
   }
  },
  "feeds": {
   "https://arstechnica.com/ai/feed/": {
    "first_seen": "2026-12-16",
-   "last_hit": "2026-12-24"
+   "last_hit": "2026-12-29"
   },
   "https://blogs.nvidia.com/feed/": {
    "first_seen": "2026-12-16",
@@ -342,7 +380,7 @@
   },
   "https://rss.golem.de/rss.php?feed=ATOM1.0": {
    "first_seen": "2026-12-16",
-   "last_hit": "2026-12-28"
+   "last_hit": "2026-12-29"
   },
   "https://simonwillison.net/atom/everything/": {
    "first_seen": "2026-12-16",
@@ -350,11 +388,11 @@
   },
   "https://spectrum.ieee.org/feeds/topic/artificial-intelligence.rss": {
    "first_seen": "2026-12-16",
-   "last_hit": "2026-12-27"
+   "last_hit": "2026-12-29"
   },
   "https://t3n.de/tag/kuenstliche-intelligenz/rss.xml": {
    "first_seen": "2026-12-16",
-   "last_hit": "2026-12-28"
+   "last_hit": "2026-12-29"
   },
   "https://techcrunch.com/category/artificial-intelligence/feed/": {
    "first_seen": "2026-12-16",
@@ -374,7 +412,7 @@
   },
   "https://www.heise.de/thema/Kuenstliche-Intelligenz.xml": {
    "first_seen": "2026-12-16",
-   "last_hit": "2026-12-28"
+   "last_hit": "2026-12-29"
   },
   "https://www.microsoft.com/en-us/research/feed/": {
    "first_seen": "2026-12-16",
@@ -386,7 +424,7 @@
   },
   "https://www.theverge.com/rss/ai-artificial-intelligence/index.xml": {
    "first_seen": "2026-12-16",
-   "last_hit": "2026-12-25"
+   "last_hit": "2026-12-29"
   },
   "https://www.wired.com/feed/tag/ai/latest/rss": {
    "first_seen": "2026-12-16",
