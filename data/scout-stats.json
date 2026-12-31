@@ -109,6 +109,10 @@
     "2026-12-30": {
      "articles": 5,
      "hits": 0
+    },
+    "2026-12-31": {
+     "articles": 9,
+     "hits": 0
     }
    },
    "seen": {
@@ -124,7 +128,16 @@
     "44902091efc4e4c6": "2026-12-30",
     "6efa50d2fd4be1c6": "2026-12-30",
     "d6097107e7fbecf5": "2026-12-30",
-    "ee00e8357b6b5c59": "2026-12-30"
+    "ee00e8357b6b5c59": "2026-12-30",
+    "07b982f0367fd24b": "2026-12-31",
+    "178dc2d8647e3d4a": "2026-12-31",
+    "2a24999bb184cfee": "2026-12-31",
+    "73d6dc3143472807": "2026-12-31",
+    "8b9e97640e499a9d": "2026-12-31",
+    "b3150d58d8323a6e": "2026-12-31",
+    "bd4c223098e59ff3": "2026-12-31",
+    "dbea00ef6ae97713": "2026-12-31",
+    "fde20f584a6ff5dc": "2026-12-31"
    }
   },
   "https://www.nature.com/nenergy.rss": {
@@ -183,6 +196,10 @@
     },
     "2026-12-30": {
      "articles": 5,
+     "hits": 0
+    },
+    "2026-12-31": {
+     "articles": 10,
      "hits": 0
     }
    },
@@ -355,7 +372,17 @@
     "2232f9ac820bfc8b": "2026-12-30",
     "5ed2e729fceeb862": "2026-12-30",
     "79a680a3e1114691": "2026-12-30",
-    "cffc733505cc7c38": "2026-12-30"
+    "cffc733505cc7c38": "2026-12-30",
+    "628994f3c8cfff75": "2026-12-31",
+    "836732581d228dea": "2026-12-31",
+    "8dc02b6eb5b1e1d4": "2026-12-31",
+    "b1ef58aab19440aa": "2026-12-31",
+    "c0ce02af6d494aa3": "2026-12-31",
+    "c619f410f78e500a": "2026-12-31",
+    "d36915ea1fbeeb48": "2026-12-31",
+    "d8ca7076416f8ba6": "2026-12-31",
+    "df3779b4c879fa7c": "2026-12-31",
+    "f20076ee81de09db": "2026-12-31"
    }
   }
  },
@@ -382,7 +409,7 @@
   },
   "https://latent.space/feed": {
    "first_seen": "2026-12-16",
-   "last_hit": "2026-12-30"
+   "last_hit": "2026-12-31"
   },
   "https://mistral.ai/news/rss": {
    "first_seen": "2026-12-16",
@@ -390,7 +417,7 @@
   },
   "https://netzpolitik.org/feed/": {
    "first_seen": "2026-12-16",
-   "last_hit": "2026-12-30"
+   "last_hit": "2026-12-31"
   },
   "https://openai.com/news/rss.xml": {
    "first_seen": "2026-12-16",
@@ -398,19 +425,19 @@
   },
   "https://rss.golem.de/rss.php?feed=ATOM1.0": {
    "first_seen": "2026-12-16",
-   "last_hit": "2026-12-30"
+   "last_hit": "2026-12-31"
   },
   "https://simonwillison.net/atom/everything/": {
    "first_seen": "2026-12-16",
-   "last_hit": "2026-12-30"
+   "last_hit": "2026-12-31"
   },
   "https://spectrum.ieee.org/feeds/topic/artificial-intelligence.rss": {
    "first_seen": "2026-12-16",
-   "last_hit": "2026-12-30"
+   "last_hit": "2026-12-31"
   },
   "https://t3n.de/tag/kuenstliche-intelligenz/rss.xml": {
    "first_seen": "2026-12-16",
-   "last_hit": "2026-12-30"
+   "last_hit": "2026-12-31"
   },
   "https://techcrunch.com/category/artificial-intelligence/feed/": {
    "first_seen": "2026-12-16",
@@ -422,7 +449,7 @@
   },
   "https://the-decoder.de/feed/": {
    "first_seen": "2026-12-16",
-   "last_hit": "2026-12-30"
+   "last_hit": "2026-12-31"
   },
   "https://www.anthropic.com/news": {
    "first_seen": "2026-12-16",
@@ -430,7 +457,7 @@
   },
   "https://www.heise.de/thema/Kuenstliche-Intelligenz.xml": {
    "first_seen": "2026-12-16",
-   "last_hit": "2026-12-30"
+   "last_hit": "2026-12-31"
   },
   "https://www.microsoft.com/en-us/research/feed/": {
    "first_seen": "2026-12-16",
@@ -442,11 +469,11 @@
   },
   "https://www.theverge.com/rss/ai-artificial-intelligence/index.xml": {
    "first_seen": "2026-12-16",
-   "last_hit": "2026-12-30"
+   "last_hit": "2026-12-31"
   },
   "https://www.wired.com/feed/tag/ai/latest/rss": {
    "first_seen": "2026-12-16",
-   "last_hit": "2026-12-30"
+   "last_hit": "2026-12-31"
   },
   "https://www.zdnet.com/topic/artificial-intelligence/rss.xml": {
    "first_seen": "2026-12-16",
