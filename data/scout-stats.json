@@ -60,6 +60,10 @@
     "2026-12-29": {
      "articles": 1,
      "hits": 1
+    },
+    "2027-01-01": {
+     "articles": 1,
+     "hits": 1
     }
    },
    "seen": {
@@ -97,7 +101,8 @@
     "d6333251d96b8664": "2026-12-24",
     "e148aeda7b871731": "2026-12-24",
     "f00beaa6f1e3ed42": "2026-12-24",
-    "e348331de84c7c66": "2026-12-29"
+    "e348331de84c7c66": "2026-12-29",
+    "d5a76f7938d8fe86": "2027-01-01"
    }
   },
   "https://www.creativebloq.com/feeds.xml": {
@@ -112,6 +117,10 @@
     },
     "2026-12-31": {
      "articles": 9,
+     "hits": 0
+    },
+    "2027-01-01": {
+     "articles": 6,
      "hits": 0
     }
    },
@@ -137,7 +146,13 @@
     "b3150d58d8323a6e": "2026-12-31",
     "bd4c223098e59ff3": "2026-12-31",
     "dbea00ef6ae97713": "2026-12-31",
-    "fde20f584a6ff5dc": "2026-12-31"
+    "fde20f584a6ff5dc": "2026-12-31",
+    "01ed436ddf704e8b": "2027-01-01",
+    "3a3f7d7f192558df": "2027-01-01",
+    "4093635762241d61": "2027-01-01",
+    "60495d42cd3b0be5": "2027-01-01",
+    "e96c39fa9b06004e": "2027-01-01",
+    "f66676c132bd7fb5": "2027-01-01"
    }
   },
   "https://www.nature.com/nenergy.rss": {
@@ -200,6 +215,10 @@
     },
     "2026-12-31": {
      "articles": 10,
+     "hits": 0
+    },
+    "2027-01-01": {
+     "articles": 13,
      "hits": 0
     }
    },
@@ -382,7 +401,20 @@
     "d36915ea1fbeeb48": "2026-12-31",
     "d8ca7076416f8ba6": "2026-12-31",
     "df3779b4c879fa7c": "2026-12-31",
-    "f20076ee81de09db": "2026-12-31"
+    "f20076ee81de09db": "2026-12-31",
+    "4657e4c6e0b9e318": "2027-01-01",
+    "552e825f8b2a9a70": "2027-01-01",
+    "5a69fba5af4ee56a": "2027-01-01",
+    "68d1c8ccab9a37ea": "2027-01-01",
+    "77703b094174b2ce": "2027-01-01",
+    "9387ced4b5082744": "2027-01-01",
+    "9a5e2b5cc84d7045": "2027-01-01",
+    "b344a6f29aee8b51": "2027-01-01",
+    "c59527c379396977": "2027-01-01",
+    "d4a1f556d8ac92a4": "2027-01-01",
+    "e1667fc3cc6fecc8": "2027-01-01",
+    "e3908675fc4605d8": "2027-01-01",
+    "f0e71e60e595a361": "2027-01-01"
    }
   }
  },
@@ -409,7 +441,7 @@
   },
   "https://latent.space/feed": {
    "first_seen": "2026-12-16",
-   "last_hit": "2026-12-31"
+   "last_hit": "2027-01-01"
   },
   "https://mistral.ai/news/rss": {
    "first_seen": "2026-12-16",
@@ -425,11 +457,11 @@
   },
   "https://rss.golem.de/rss.php?feed=ATOM1.0": {
    "first_seen": "2026-12-16",
-   "last_hit": "2026-12-31"
+   "last_hit": "2027-01-01"
   },
   "https://simonwillison.net/atom/everything/": {
    "first_seen": "2026-12-16",
-   "last_hit": "2026-12-31"
+   "last_hit": "2027-01-01"
   },
   "https://spectrum.ieee.org/feeds/topic/artificial-intelligence.rss": {
    "first_seen": "2026-12-16",
@@ -437,7 +469,7 @@
   },
   "https://t3n.de/tag/kuenstliche-intelligenz/rss.xml": {
    "first_seen": "2026-12-16",
-   "last_hit": "2026-12-31"
+   "last_hit": "2027-01-01"
   },
   "https://techcrunch.com/category/artificial-intelligence/feed/": {
    "first_seen": "2026-12-16",
@@ -449,7 +481,7 @@
   },
   "https://the-decoder.de/feed/": {
    "first_seen": "2026-12-16",
-   "last_hit": "2026-12-31"
+   "last_hit": "2027-01-01"
   },
   "https://www.anthropic.com/news": {
    "first_seen": "2026-12-16",
@@ -469,7 +501,7 @@
   },
   "https://www.theverge.com/rss/ai-artificial-intelligence/index.xml": {
    "first_seen": "2026-12-16",
-   "last_hit": "2026-12-31"
+   "last_hit": "2027-01-01"
   },
   "https://www.wired.com/feed/tag/ai/latest/rss": {
    "first_seen": "2026-12-16",
@@ -477,7 +509,7 @@
   },
   "https://www.zdnet.com/topic/artificial-intelligence/rss.xml": {
    "first_seen": "2026-12-16",
-   "last_hit": "2026-12-22"
+   "last_hit": "2027-01-01"
   }
  }
 }
